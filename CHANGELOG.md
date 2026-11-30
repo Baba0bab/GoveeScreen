@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-11-30
+
 ### Added
 - *Display → Source displays*: choose several displays. The lamp takes the color of all of them together, each display counting as much as the others whatever its resolution (black bars are still detected display by display). Several displays can also be ticked from the home page and the tray menu; at least one stays selected.
 - *Display → Full screen → Follow only the full-screen app*: when an app is in full screen (game, video), the lamp follows only its display, then returns to the chosen displays when it leaves full screen. Off by default. Its options:
@@ -57,7 +59,8 @@ First public release of GoveeScreen 2, a complete rewrite in C# / .NET 10 + WPF 
 - Automatic updates from GitHub Releases: checked at startup and every 12 hours, downloaded in the background (delta packages), installed when the app closes or right away with *Redémarrer et mettre à jour* (settings, side menu or tray menu). Automatic checks, automatic installation and pre-releases can be turned on or off in *Paramètres → Mises à jour*.
 - Settings of the Python version (`~/govee_config.json`) imported on the first launch.
 
-[Unreleased]: https://github.com/Baba0bab/GoveeScreen/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/Baba0bab/GoveeScreen/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/Baba0bab/GoveeScreen/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/Baba0bab/GoveeScreen/compare/v2.1.0...v2.2.0
 [2.2.0-beta.1]: https://github.com/Baba0bab/GoveeScreen/compare/v2.1.0...v2.2.0-beta.1
 [2.1.0]: https://github.com/Baba0bab/GoveeScreen/compare/v2.0.0...v2.1.0
