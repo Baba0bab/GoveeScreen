@@ -152,16 +152,16 @@
                                 </StackPanel>
                             </Border>
                         </ui:SettingCard>
-                        <!-- Choix de l'écran en un clic : segments remplis dans le code (liste déroulante
-                             au-delà de MaxMonitorSegments écrans), masqué s'il n'y a qu'un écran -->
+                        <!-- Choix des écrans en un clic : un bouton à bascule par écran, remplis dans le code
+                             (lien vers la page Écran au-delà de MaxMonitorSegments écrans), masqué s'il n'y a qu'un écran -->
                         <ui:SettingCard x:Name="HomeMonitorCard" Icon="&#xE7F4;" Header="{ui:Tr Nav.Display}"
                                         Description="{ui:Tr Home.DisplayDesc}" Visibility="Collapsed">
                             <Grid>
                                 <Border x:Name="MonitorSegmentsHost" Style="{StaticResource SegmentedHost}">
                                     <StackPanel x:Name="MonitorSegments" Orientation="Horizontal"/>
                                 </Border>
-                                <ComboBox x:Name="MonitorCombo" Width="230" Visibility="Collapsed"
-                                          SelectionChanged="MonitorCombo_SelectionChanged"/>
+                                <Button x:Name="MonitorMoreButton" Tag="&#xE7F4;" Visibility="Collapsed"
+                                        Click="MonitorMore_Click"/>
                             </Grid>
                         </ui:SettingCard>
 
@@ -286,7 +286,8 @@
                                     VerticalAlignment="Bottom" Margin="0,0,0,8"
                                     ToolTip="{ui:Tr Display.RefreshTooltip}" Click="RefreshMonitors_Click"/>
                         </Grid>
-                        <ListBox x:Name="MonitorsList" Style="{StaticResource CardList}"
+                        <!-- Plusieurs écrans : un clic ajoute ou retire un écran (il en reste toujours un) -->
+                        <ListBox x:Name="MonitorsList" Style="{StaticResource CardList}" SelectionMode="Multiple"
                                  SelectionChanged="MonitorsList_SelectionChanged">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
@@ -310,10 +311,79 @@
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
                         </ListBox>
+                        <TextBlock x:Name="MonitorsHint" Text="{ui:Tr Display.SourceHint}" Style="{StaticResource Caption}"
+                                   Margin="2,0,0,0"/>
                         <Border x:Name="NoMonitorPlaceholder" Style="{StaticResource Card}" Visibility="Collapsed">
                             <TextBlock Style="{StaticResource Caption}" FontSize="13"
                                        Text="{ui:Tr Display.None}"/>
                         </Border>
+
+                        <!-- Plein écran : visible à partir de deux écrans branchés -->
+                        <StackPanel x:Name="FullscreenSection">
+                            <TextBlock Text="{ui:Tr Display.Fullscreen}" Style="{StaticResource SectionHeader}" Margin="2,16,0,8"/>
+                            <ui:SettingCard Icon="&#xE740;" Header="{ui:Tr Display.FullscreenSingle}"
+                                            Description="{ui:Tr Display.FullscreenSingleDesc}">
+                                <CheckBox x:Name="FullscreenSwitch" Style="{StaticResource Switch}"
+                                          Checked="FullscreenSwitch_Changed" Unchecked="FullscreenSwitch_Changed"/>
+                            </ui:SettingCard>
+                            <ui:SettingCard Header="{ui:Tr Display.FullscreenScope}" Margin="38,0,0,4"
+                                            IsEnabled="{Binding IsChecked, ElementName=FullscreenSwitch}"
+                                            Description="{ui:Tr Display.FullscreenScopeDesc}">
+                                <Border Style="{StaticResource SegmentedHost}">
+                                    <StackPanel x:Name="FullscreenScopeSegments" Orientation="Horizontal">
+                                        <RadioButton Style="{StaticResource Segment}" GroupName="FullscreenScope" Tag="selected"
+                                                     Content="{ui:Tr Display.FullscreenScopeSelected}" Checked="FullscreenScope_Checked"/>
+                                        <RadioButton Style="{StaticResource Segment}" GroupName="FullscreenScope" Tag="any"
+                                                     Content="{ui:Tr Display.FullscreenScopeAny}" Checked="FullscreenScope_Checked"/>
+                                    </StackPanel>
+                                </Border>
+                            </ui:SettingCard>
+                            <ui:SettingCard Header="{ui:Tr Display.FullscreenPriority}" Margin="38,0,0,4"
+                                            IsEnabled="{Binding IsChecked, ElementName=FullscreenSwitch}"
+                                            Description="{ui:Tr Display.FullscreenPriorityDesc}">
+                                <!-- Liste plutôt que segments : libellés longs selon la langue -->
+                                <ComboBox x:Name="FullscreenPriorityCombo" Width="230"
+                                          SelectionChanged="FullscreenPriorityCombo_SelectionChanged">
+                                    <ComboBoxItem Tag="active" Content="{ui:Tr Display.PriorityActive}"/>
+                                    <ComboBoxItem Tag="type" Content="{ui:Tr Display.PriorityType}"/>
+                                    <ComboBoxItem Tag="screen" Content="{ui:Tr Display.PriorityScreen}"/>
+                                </ComboBox>
+                            </ui:SettingCard>
+
+                            <!-- Priorité par type : ordre des types, et types forcés par application -->
+                            <StackPanel x:Name="TypePriorityPanel" Margin="38,0,0,0"
+                                        IsEnabled="{Binding IsChecked, ElementName=FullscreenSwitch}">
+                                <ui:SettingCard Header="{ui:Tr Display.TypeOrder}" Description="{ui:Tr Display.TypeOrderDesc}">
+                                    <ComboBox x:Name="TypeOrderCombo" Width="230" SelectionChanged="TypeOrderCombo_SelectionChanged"/>
+                                </ui:SettingCard>
+                                <Border x:Name="AppCategoriesCard" Style="{StaticResource Card}" Margin="0,0,0,4">
+                                    <StackPanel>
+                                        <TextBlock Text="{ui:Tr Display.AppTypes}" FontSize="14"/>
+                                        <TextBlock Text="{ui:Tr Display.AppTypesDesc}" Style="{StaticResource Caption}" Margin="0,2,0,12"/>
+                                        <StackPanel x:Name="AppCategoryRows"/>
+                                        <WrapPanel Margin="0,4,0,-8">
+                                            <ComboBox x:Name="RunningAppsCombo" Width="240" Margin="0,0,8,8"
+                                                      DropDownOpened="RunningAppsCombo_DropDownOpened"
+                                                      SelectionChanged="RunningAppsCombo_SelectionChanged"/>
+                                            <Button x:Name="AddAppButton" Tag="&#xE710;" Content="{ui:Tr Display.AppAdd}" Margin="0,0,8,8"
+                                                    IsEnabled="False" Click="AddApp_Click"/>
+                                            <Button Tag="&#xE8E5;" Content="{ui:Tr Display.AppBrowse}" Margin="0,0,8,8"
+                                                    Click="BrowseApp_Click"/>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+
+                            <!-- Priorité par ordre des écrans -->
+                            <Border x:Name="ScreenOrderCard" Style="{StaticResource Card}" Margin="38,0,0,4"
+                                    IsEnabled="{Binding IsChecked, ElementName=FullscreenSwitch}">
+                                <StackPanel>
+                                    <TextBlock Text="{ui:Tr Display.ScreenOrder}" FontSize="14"/>
+                                    <TextBlock Text="{ui:Tr Display.ScreenOrderDesc}" Style="{StaticResource Caption}" Margin="0,2,0,12"/>
+                                    <StackPanel x:Name="ScreenOrderRows"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
 
                         <TextBlock Text="{ui:Tr Display.Capture}" Style="{StaticResource SectionHeader}" Margin="2,16,0,8"/>
                         <ui:SettingCard Icon="&#xEC4A;" Header="{ui:Tr Display.Fps}"

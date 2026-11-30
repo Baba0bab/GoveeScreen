@@ -36,7 +36,11 @@ public sealed class AppController : IDisposable
     public SyncEngine Engine { get; }
     public AppUpdater Updater { get; }
     public List<MonitorInfo> Monitors { get; private set; } = new();
-    public MonitorInfo? SelectedMonitor { get; private set; }
+    /// <summary>Écrans dont la couleur est combinée, dans l'ordre de <see cref="Monitors"/> ; jamais vide s'il y a un écran.</summary>
+    public IReadOnlyList<MonitorInfo> SelectedMonitors { get; private set; } = Array.Empty<MonitorInfo>();
+
+    /// <summary>Application en plein écran que la lampe suit seule, null si elle suit les écrans choisis.</summary>
+    public FullscreenFocusInfo? Focus { get; private set; }
     public EngineStatus Status { get; private set; } = EngineStatus.Starting;
 
     /// <summary>Dernière couleur affichée, null tant qu'aucune n'a été envoyée.</summary>
@@ -53,15 +57,21 @@ public sealed class AppController : IDisposable
             ColorMode = ParseColorMode(Config.ColorMode),
             TargetFps = Config.CaptureFps,
             AutoFps = Config.CaptureFpsAuto,
-            StaticScreenTimeout = StaticScreenTimeout(Config)
+            StaticScreenTimeout = StaticScreenTimeout(Config),
+            Fullscreen = BuildFullscreenPolicy(Config)
         };
         Engine.Updated += OnEngineUpdated;
+        Engine.FocusChanged += focus => _dispatcher.BeginInvoke(() =>
+        {
+            Focus = focus;
+            SetStatus(Status);   // l'écran suivi fait partie de l'état affiché
+        });
 
         _tray = new TrayIcon(GetTrayState);
         _tray.OpenRequested += ShowWindow;
         _tray.PauseToggled += TogglePause;
         _tray.BrightnessSelected += SetBrightnessLevel;
-        _tray.MonitorSelected += SelectMonitor;
+        _tray.MonitorToggled += ToggleMonitor;
         _tray.ExitRequested += Exit;
         _tray.UpdateRequested += RestartToUpdate;
         _tray.NotificationClicked += ShowWindow;
@@ -304,24 +314,141 @@ public sealed class AppController : IDisposable
     public void LoadMonitors()
     {
         Monitors = MonitorService.GetMonitors();
-        var selected = Monitors.FirstOrDefault(m => m.DeviceName == Config.MonitorDeviceName)
-                       ?? Monitors.FirstOrDefault();
-        ApplyMonitor(selected, save: false);
+        var wanted = Config.MonitorDeviceNames
+                     ?? (Config.MonitorDeviceName is { } single ? new List<string> { single } : new List<string>());
+        var selected = Monitors.Where(m => wanted.Contains(m.DeviceName, StringComparer.OrdinalIgnoreCase)).ToList();
+        if (selected.Count == 0 && Monitors.Count > 0)
+            selected.Add(Monitors[0]);
+        ApplyMonitors(selected, save: false);
     }
 
-    public void SelectMonitor(MonitorInfo? monitor) => ApplyMonitor(monitor, save: true);
-
-    private void ApplyMonitor(MonitorInfo? monitor, bool save)
+    /// <summary>Ajoute ou retire un écran ; false si c'était le dernier choisi (il en faut au moins un).</summary>
+    public bool SetMonitorSelected(MonitorInfo monitor, bool selected)
     {
-        SelectedMonitor = monitor;
-        Engine.SetMonitor(monitor);
-        if (save && monitor is not null)
+        var current = SelectedMonitors.ToList();
+        if (selected == current.Contains(monitor))
+            return true;
+        if (!selected && current.Count == 1)
+            return false;
+        if (selected)
+            current.Add(monitor);
+        else
+            current.Remove(monitor);
+        ApplyMonitors(Monitors.Where(current.Contains).ToList(), save: true);
+        return true;
+    }
+
+    public void ToggleMonitor(MonitorInfo monitor) => SetMonitorSelected(monitor, !SelectedMonitors.Contains(monitor));
+
+    private void ApplyMonitors(IReadOnlyList<MonitorInfo> selected, bool save)
+    {
+        SelectedMonitors = selected;
+        Engine.SetMonitors(Monitors, selected);
+        if (save && selected.Count > 0)
         {
-            Config.MonitorDeviceName = monitor.DeviceName;
+            Config.MonitorDeviceNames = selected.Select(m => m.DeviceName).ToList();
+            Config.MonitorDeviceName = selected[0].DeviceName;   // lu par les versions sans multi-écran
             Config.Save();
         }
         _window?.SyncMonitors();
-        SetStatus(Status);   // le nom de l'écran fait partie de l'état affiché
+        SetStatus(Status);   // le nom des écrans fait partie de l'état affiché
+    }
+
+    /// <summary>Noms des écrans suivis : celui de l'application en plein écran, sinon les écrans choisis.</summary>
+    public string MonitorsLabel(bool followFocus = true)
+    {
+        if (followFocus && Focus is { } focus)
+            return focus.Monitor.Name;
+        if (SelectedMonitors.Count == 0)
+            return Loc.T("Status.NoMonitorSelected");
+        if (SelectedMonitors.Count == 1)
+            return SelectedMonitors[0].Name;
+        if (SelectedMonitors.Count == Monitors.Count)
+            return Loc.T("Display.AllScreens", SelectedMonitors.Count);
+        return string.Join(" + ", SelectedMonitors.Select(m => m.Name));
+    }
+
+    // ===== Plein écran =====
+
+    public static FullscreenPolicy BuildFullscreenPolicy(AppConfig config)
+    {
+        var categories = new Dictionary<string, AppCategory>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (exe, value) in config.AppCategories ?? new Dictionary<string, string>())
+            if (FullscreenPolicy.ParseCategory(value) is { } category)
+                categories[exe.ToLowerInvariant()] = category;
+        return new FullscreenPolicy(
+            config.FullscreenSingleScreen,
+            config.FullscreenAnyScreen,
+            FullscreenPolicy.ParsePriority(config.FullscreenPriority),
+            FullscreenPolicy.ParseTypeOrder(config.FullscreenTypeOrder),
+            config.FullscreenScreenOrder?.ToArray() ?? Array.Empty<string>(),
+            categories);
+    }
+
+    private void ApplyFullscreenPolicy()
+    {
+        Config.Save();
+        Engine.Fullscreen = BuildFullscreenPolicy(Config);
+    }
+
+    public void SetFullscreenSingleScreen(bool enabled)
+    {
+        Config.FullscreenSingleScreen = enabled;
+        ApplyFullscreenPolicy();
+    }
+
+    public void SetFullscreenAnyScreen(bool any)
+    {
+        Config.FullscreenAnyScreen = any;
+        ApplyFullscreenPolicy();
+    }
+
+    public void SetFullscreenPriority(FullscreenPriority priority)
+    {
+        Config.FullscreenPriority = FullscreenPolicy.FormatPriority(priority);
+        ApplyFullscreenPolicy();
+    }
+
+    public void SetFullscreenTypeOrder(IReadOnlyList<AppCategory> order)
+    {
+        Config.FullscreenTypeOrder = order.Select(FullscreenPolicy.FormatCategory).ToList();
+        ApplyFullscreenPolicy();
+    }
+
+    /// <summary>Ordre des écrans pour la priorité « ordre des écrans » : tous les écrans branchés, réordonnés.</summary>
+    public IReadOnlyList<MonitorInfo> ScreenOrder()
+    {
+        var order = Config.FullscreenScreenOrder ?? new List<string>();
+        return Monitors
+            .OrderBy(m =>
+            {
+                int i = order.FindIndex(d => string.Equals(d, m.DeviceName, StringComparison.OrdinalIgnoreCase));
+                return i < 0 ? order.Count + Monitors.IndexOf(m) : i;
+            })
+            .ToList();
+    }
+
+    public void SetFullscreenScreenOrder(IEnumerable<MonitorInfo> order)
+    {
+        // Écrans débranchés gardés à la suite : ils retrouvent leur place quand ils reviennent
+        var devices = order.Select(m => m.DeviceName).ToList();
+        foreach (var device in Config.FullscreenScreenOrder ?? new List<string>())
+            if (!devices.Contains(device, StringComparer.OrdinalIgnoreCase))
+                devices.Add(device);
+        Config.FullscreenScreenOrder = devices;
+        ApplyFullscreenPolicy();
+    }
+
+    /// <summary>Type forcé pour une application (nom de l'exe), null = détection automatique.</summary>
+    public void SetAppCategory(string exeName, AppCategory? category)
+    {
+        var categories = Config.AppCategories ?? new Dictionary<string, string>();
+        if (category is { } c)
+            categories[exeName.ToLowerInvariant()] = FullscreenPolicy.FormatCategory(c);
+        else
+            categories.Remove(exeName.ToLowerInvariant());
+        Config.AppCategories = categories;
+        ApplyFullscreenPolicy();
     }
 
     /// <summary>Fréquence de capture, 0 = Auto.</summary>
@@ -434,6 +561,6 @@ public sealed class AppController : IDisposable
     });
 
     private TrayState GetTrayState() =>
-        new(StatusTitle(Status), Engine.IsPaused, Engine.BrightnessLevel, Monitors, SelectedMonitor,
+        new(StatusTitle(Status), Engine.IsPaused, Engine.BrightnessLevel, Monitors, SelectedMonitors,
             Updater.State == AppUpdateState.Ready ? Updater.AvailableVersion : null);
 }

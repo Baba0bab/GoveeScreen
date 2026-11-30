@@ -8,7 +8,21 @@ public class AppConfig
     private static readonly JsonSerializerOptions SaveOptions = new() { WriteIndented = true };
 
     public string DeviceIp { get; set; } = "";   // vide au premier lancement : à choisir via la détection automatique
-    public string? MonitorDeviceName { get; set; }
+    public string? MonitorDeviceName { get; set; }   // premier écran choisi (versions sans multi-écran)
+    /// <summary>Écrans dont la couleur est combinée ; null = config d'avant le multi-écran (MonitorDeviceName).</summary>
+    public List<string>? MonitorDeviceNames { get; set; }
+    /// <summary>Plein écran : la lampe ne suit que l'écran de l'application en plein écran.</summary>
+    public bool FullscreenSingleScreen { get; set; }
+    /// <summary>Plein écran sur un écran non choisi pris en compte aussi.</summary>
+    public bool FullscreenAnyScreen { get; set; }
+    /// <summary>Plusieurs plein écran : "active" (application active), "type" (type d'application) ou "screen" (ordre des écrans).</summary>
+    public string FullscreenPriority { get; set; } = "active";
+    /// <summary>Ordre des types pour la priorité "type" : "game", "video", "other".</summary>
+    public List<string>? FullscreenTypeOrder { get; set; }
+    /// <summary>Ordre des écrans (DeviceName) pour la priorité "screen" ; écrans absents à la suite.</summary>
+    public List<string>? FullscreenScreenOrder { get; set; }
+    /// <summary>Type forcé par application : nom de l'exe en minuscules ("discord.exe") → "game", "video" ou "other".</summary>
+    public Dictionary<string, string>? AppCategories { get; set; }
     public int BrightnessLevel { get; set; } = 2; // 1=50%, 2=100%, 3=200%, 4=Max
     public bool StartMinimized { get; set; }
     public bool SmoothTransitions { get; set; } = true;

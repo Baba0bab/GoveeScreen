@@ -15,6 +15,15 @@ public record MonitorInfo(string DeviceName, string Name, int AdapterIndex, int 
 public readonly record struct ScreenRegion(int X, int Y, int Width, int Height);
 
 /// <summary>
+/// État d'un écran pour la capture. FullscreenWindow : application en plein écran sur cet écran
+/// (IntPtr.Zero sinon) ; FullscreenZOrder : son rang d'affichage (1 = la plus haute).
+/// </summary>
+public readonly record struct ScreenState(ScreenRegion WorkArea, IntPtr FullscreenWindow, int FullscreenZOrder);
+
+/// <summary>État de tous les écrans (par device GDI) et fenêtre au premier plan.</summary>
+public sealed record DesktopState(IReadOnlyDictionary<string, ScreenState> Screens, IntPtr ForegroundWindow);
+
+/// <summary>
 /// Énumère les écrans via DXGI et les associe à leur nom commercial.
 /// Le nom vient de l'EDID via QueryDisplayConfig (ex. "LG ULTRAGEAR") — EnumDisplayDevices
 /// ne renvoie souvent que le nom du pilote ("Generic PnP Monitor").
@@ -302,7 +311,38 @@ public static class MonitorService
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr hWnd, [Out] char[] lpClassName, int nMaxCount);
 
+    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsZoomed(IntPtr hwnd);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
+
     private const uint MONITOR_DEFAULTTONEAREST = 2;
+    private const int GWL_STYLE = -16, GWL_EXSTYLE = -20;
+    private const long WS_CAPTION = 0x00C00000;
+    private const long WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000;
+    private const int DWMWA_CLOAKED = 14;
+
+    /// <summary>
+    /// Une fenêtre qui couvre moins de cette part d'un écran ne décide pas de son état : une
+    /// notification, une fenêtre de discussion ou une vidéo incrustée par-dessus un jeu en plein
+    /// écran ne l'interrompent pas.
+    /// </summary>
+    private const double MinDecidingCoverage = 0.25;
 
     /// <summary>HMONITOR de l'écran dont le device GDI est <paramref name="deviceName"/> ("\\.\DISPLAY1").</summary>
     public static IntPtr GetMonitorHandle(string deviceName)
@@ -322,53 +362,128 @@ public static class MonitorService
         return found;
     }
 
+    private sealed class MonitorScan
+    {
+        public required string DeviceName;
+        public required IntPtr Handle;
+        public required RECT Bounds;
+        public required ScreenRegion WorkArea;
+        public bool Decided;
+        public IntPtr FullscreenWindow;
+        public int FullscreenZOrder;
+    }
+
     /// <summary>
-    /// État de l'écran pour la capture, en un seul passage (un seul EnumDisplayMonitors) :
+    /// État de tous les écrans pour la capture, en un passage (un EnumDisplayMonitors et un
+    /// parcours des fenêtres du premier plan vers l'arrière-plan) :
     /// <list type="bullet">
-    /// <item>FullscreenWindow : fenêtre au premier plan si elle couvre entièrement l'écran (jeu
-    /// plein écran), IntPtr.Zero sinon. Sert de cible de secours quand la capture d'écran ne
-    /// voit pas le contenu (plein écran exclusif, ex. Minecraft 1.8.8).</item>
+    /// <item>FullscreenWindow : fenêtre qui couvre entièrement l'écran et que rien de notable ne
+    /// recouvre (jeu, vidéo en plein écran), qu'elle soit au premier plan ou non. Sert à suivre
+    /// l'écran d'une application en plein écran, et de cible de secours quand la capture d'écran
+    /// ne voit pas le contenu (plein écran exclusif, ex. Minecraft 1.8.8).</item>
     /// <item>WorkArea : zone de travail (sans la barre des tâches ni les barres ancrées),
     /// relative à l'écran.</item>
     /// </list>
-    /// Null si l'écran est introuvable.
+    /// Les écrans introuvables sont absents du résultat.
     /// </summary>
-    public static (IntPtr FullscreenWindow, ScreenRegion WorkArea)? GetScreenState(string deviceName)
+    public static DesktopState GetDesktopState()
     {
-        IntPtr hMonitor = GetMonitorHandle(deviceName);
-        var info = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
-        if (hMonitor == IntPtr.Zero || !GetMonitorInfoW(hMonitor, ref info))
-            return null;
+        var scans = new List<MonitorScan>();
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (hMonitor, _, _, _) =>
+        {
+            var info = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
+            if (GetMonitorInfoW(hMonitor, ref info))
+            {
+                scans.Add(new MonitorScan
+                {
+                    DeviceName = info.szDevice,
+                    Handle = hMonitor,
+                    Bounds = info.rcMonitor,
+                    WorkArea = new ScreenRegion(
+                        info.rcWork.Left - info.rcMonitor.Left,
+                        info.rcWork.Top - info.rcMonitor.Top,
+                        info.rcWork.Right - info.rcWork.Left,
+                        info.rcWork.Bottom - info.rcWork.Top)
+                });
+            }
+            return true;
+        }, IntPtr.Zero);
 
-        var workArea = new ScreenRegion(
-            info.rcWork.Left - info.rcMonitor.Left,
-            info.rcWork.Top - info.rcMonitor.Top,
-            info.rcWork.Right - info.rcWork.Left,
-            info.rcWork.Bottom - info.rcWork.Top);
-        return (FindFullscreenWindow(hMonitor, info.rcMonitor), workArea);
+        FindFullscreenWindows(scans);
+
+        var screens = new Dictionary<string, ScreenState>(StringComparer.OrdinalIgnoreCase);
+        foreach (var scan in scans)
+            screens[scan.DeviceName] = new ScreenState(scan.WorkArea, scan.FullscreenWindow, scan.FullscreenZOrder);
+        return new DesktopState(screens, GetForegroundWindow());
     }
 
-    private static IntPtr FindFullscreenWindow(IntPtr hMonitor, RECT monitor)
+    /// <summary>
+    /// Parcourt les fenêtres visibles dans l'ordre d'affichage (la plus haute d'abord) : pour
+    /// chaque écran, la première fenêtre notable qui le recouvre décide. Si elle le couvre en
+    /// entier, c'est une application en plein écran ; sinon l'écran est en usage normal.
+    /// Sont ignorés : barres des tâches, bureau, fenêtres masquées (autre bureau virtuel, appli
+    /// suspendue), réduites, fenêtres outils et surcouches transparentes (Discord, Steam, GeForce).
+    /// </summary>
+    private static void FindFullscreenWindows(List<MonitorScan> scans)
     {
-        IntPtr hwnd = GetForegroundWindow();
-        if (hwnd == IntPtr.Zero || hwnd == GetShellWindow())
-            return IntPtr.Zero;
-        if (MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) != hMonitor)
-            return IntPtr.Zero;
-
-        if (!GetWindowRect(hwnd, out RECT rect))
-            return IntPtr.Zero;
-        if (rect.Left > monitor.Left || rect.Top > monitor.Top ||
-            rect.Right < monitor.Right || rect.Bottom < monitor.Bottom)
-            return IntPtr.Zero;
-
-        // Exclut le bureau lui-même (fond d'écran plein écran)
+        if (scans.Count == 0)
+            return;
+        int undecided = scans.Count;
+        int zOrder = 0;
         var className = new char[64];
-        int length = GetClassName(hwnd, className, className.Length);
-        if (className.AsSpan(0, Math.Max(length, 0)) is "Progman" or "WorkerW")
-            return IntPtr.Zero;
 
-        return hwnd;
+        EnumWindows((hwnd, _) =>
+        {
+            zOrder++;
+            if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
+                return true;
+            long exStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
+            if ((exStyle & (WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) != 0)
+                return true;
+            if (!GetWindowRect(hwnd, out RECT rect) || rect.Right <= rect.Left || rect.Bottom <= rect.Top)
+                return true;
+            if (DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
+                return true;
+            int length = GetClassName(hwnd, className, className.Length);
+            if (className.AsSpan(0, Math.Max(length, 0)) is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd")
+                return true;
+
+            // Fenêtre agrandie classique (barre de titre) : couvre tout l'écran quand la barre des
+            // tâches se masque automatiquement, mais ce n'est pas du plein écran. Les navigateurs
+            // retirent la barre de titre en plein écran.
+            bool maximizedWindow = IsZoomed(hwnd) && (GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64() & WS_CAPTION) == WS_CAPTION;
+            IntPtr home = IntPtr.Zero;
+
+            foreach (var scan in scans)
+            {
+                if (scan.Decided)
+                    continue;
+                var m = scan.Bounds;
+                long overlapW = Math.Min(rect.Right, m.Right) - Math.Max(rect.Left, m.Left);
+                long overlapH = Math.Min(rect.Bottom, m.Bottom) - Math.Max(rect.Top, m.Top);
+                if (overlapW <= 0 || overlapH <= 0)
+                    continue;
+                bool covers = rect.Left <= m.Left && rect.Top <= m.Top && rect.Right >= m.Right && rect.Bottom >= m.Bottom;
+                long area = (long)(m.Right - m.Left) * (m.Bottom - m.Top);
+                if (!covers && overlapW * overlapH < area * MinDecidingCoverage)
+                    continue;
+
+                scan.Decided = true;
+                undecided--;
+                if (covers && !maximizedWindow)
+                {
+                    // Une fenêtre étirée sur plusieurs écrans n'est en plein écran que sur le sien
+                    if (home == IntPtr.Zero)
+                        home = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                    if (home == scan.Handle)
+                    {
+                        scan.FullscreenWindow = hwnd;
+                        scan.FullscreenZOrder = zOrder;
+                    }
+                }
+            }
+            return undecided > 0;
+        }, IntPtr.Zero);
     }
 
     public static List<MonitorInfo> GetMonitors()

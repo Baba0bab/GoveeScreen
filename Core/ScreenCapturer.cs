@@ -21,6 +21,93 @@ public enum CaptureResult
 }
 
 /// <summary>
+/// Device Direct3D 11 d'un adaptateur graphique, partagé par les captures de ses écrans : un seul
+/// device (et ses threads de pilote, sa mémoire) quel que soit le nombre d'écrans capturés.
+/// Utilisé par un seul thread à la fois (la boucle de synchronisation). Compté par référence :
+/// libéré quand la dernière capture qui l'utilise est fermée.
+/// </summary>
+public sealed class CaptureDevice
+{
+    [DllImport("d3d11.dll")]
+    private static extern int CreateDirect3D11DeviceFromDXGIDevice(IntPtr dxgiDevice, out IntPtr graphicsDevice);
+
+    private int _references;
+
+    public int AdapterIndex { get; }
+    internal ID3D11Device Device { get; }
+    internal ID3D11DeviceContext Context { get; }
+    internal IDirect3DDevice WinrtDevice { get; }
+    internal ID3D11VertexShader VertexShader { get; }
+    internal ID3D11PixelShader PixelShader { get; }
+    internal ID3D11SamplerState Sampler { get; }
+
+    /// <summary>Faux une fois le device perdu (pilote réinitialisé, GPU retiré) : il faut en créer un autre.</summary>
+    public bool IsUsable => _references >= 0 && Device.DeviceRemovedReason.Success;
+
+    /// <summary>Device sur l'adaptateur <paramref name="adapterIndex"/> (celui qui pilote l'écran).</summary>
+    public CaptureDevice(int adapterIndex)
+    {
+        AdapterIndex = adapterIndex;
+        using (IDXGIFactory1 factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>())
+        {
+            factory.EnumAdapters1((uint)adapterIndex, out IDXGIAdapter1 adapter).CheckError();
+            using (adapter)
+            {
+                D3D11.D3D11CreateDevice(
+                    adapter,
+                    DriverType.Unknown,
+                    DeviceCreationFlags.BgraSupport,
+                    new[] { FeatureLevel.Level_11_0, FeatureLevel.Level_10_1 },
+                    out ID3D11Device? device,
+                    out ID3D11DeviceContext? context).CheckError();
+                Device = device!;
+                Context = context!;
+            }
+        }
+
+        try
+        {
+            // Wrapper WinRT du device pour les frame pools
+            using (IDXGIDevice dxgiDevice = Device.QueryInterface<IDXGIDevice>())
+            {
+                Marshal.ThrowExceptionForHR(CreateDirect3D11DeviceFromDXGIDevice(dxgiDevice.NativePointer, out IntPtr deviceAbi));
+                try { WinrtDevice = MarshalInterface<IDirect3DDevice>.FromAbi(deviceAbi); }
+                finally { Marshal.Release(deviceAbi); }
+            }
+
+            var (vertexCode, pixelCode) = ScreenCapturer.ShaderBytecode.Value;
+            VertexShader = Device.CreateVertexShader(vertexCode);
+            PixelShader = Device.CreatePixelShader(pixelCode);
+            Sampler = Device.CreateSamplerState(SamplerDescription.LinearClamp);
+        }
+        catch
+        {
+            Context.Dispose();
+            Device.Dispose();
+            throw;
+        }
+    }
+
+    internal void AddRef() => _references++;
+
+    /// <summary>Une capture de moins ; à zéro, le device et ses ressources sont libérés.</summary>
+    internal void Release()
+    {
+        if (--_references > 0)
+            return;
+        _references = -1;
+        Sampler.Dispose();
+        PixelShader.Dispose();
+        VertexShader.Dispose();
+        try { WinrtDevice.Dispose(); } catch { }
+        Context.ClearState();
+        Context.Flush();
+        Context.Dispose();
+        Device.Dispose();
+    }
+}
+
+/// <summary>
 /// Capture GPU via Windows.Graphics.Capture, d'un écran entier ou d'une fenêtre
 /// (secours pour les jeux en plein écran exclusif que la capture d'écran ne voit pas).
 /// La frame reste en VRAM : un pixel shader la réduit directement en miniature (~160×90),
@@ -53,9 +140,6 @@ public sealed class ScreenCapturer : IDisposable
     {
         IntPtr GetInterface(ref Guid iid);
     }
-
-    [DllImport("d3d11.dll")]
-    private static extern int CreateDirect3D11DeviceFromDXGIDevice(IntPtr dxgiDevice, out IntPtr graphicsDevice);
 
     private static readonly Guid GraphicsCaptureItemGuid = new("79C3F95B-31F7-4EC2-A464-632EF5D30760");
     private static readonly Guid Texture2DGuid = typeof(ID3D11Texture2D).GUID;
@@ -100,7 +184,7 @@ public sealed class ScreenCapturer : IDisposable
         """;
 
     /// <summary>Bytecode indépendant du GPU : compilé une seule fois pour toute l'application.</summary>
-    private static readonly Lazy<(byte[] Vertex, byte[] Pixel)> ShaderBytecode = new(() => (
+    internal static readonly Lazy<(byte[] Vertex, byte[] Pixel)> ShaderBytecode = new(() => (
         Compiler.Compile(DownscaleShader, "VS", "Downscale", "vs_4_0", ShaderFlags.OptimizationLevel3, EffectFlags.None).ToArray(),
         Compiler.Compile(DownscaleShader, "PS", "Downscale", "ps_4_0", ShaderFlags.OptimizationLevel3, EffectFlags.None).ToArray()));
 
@@ -116,9 +200,9 @@ public sealed class ScreenCapturer : IDisposable
 
     // ===== État =====
 
-    private ID3D11Device? _device;
-    private ID3D11DeviceContext? _context;
-    private IDirect3DDevice? _winrtDevice;
+    private readonly CaptureDevice _gpu;
+    private readonly ID3D11Device _device;
+    private readonly ID3D11DeviceContext _context;
     private GraphicsCaptureItem? _item;
     private Direct3D11CaptureFramePool? _framePool;
     private GraphicsCaptureSession? _session;
@@ -126,15 +210,13 @@ public sealed class ScreenCapturer : IDisposable
     private readonly WaitHandle[] _waitHandles;
     private volatile bool _closed;
 
-    private ID3D11VertexShader? _vertexShader;
-    private ID3D11PixelShader? _pixelShader;
-    private ID3D11SamplerState? _sampler;
     private ID3D11Buffer? _params;
     private ID3D11Texture2D? _smallTexture;
     private ID3D11RenderTargetView? _smallTarget;
     private readonly ID3D11Texture2D?[] _staging = new ID3D11Texture2D?[2];
     private int _stagingWrite;
     private bool _hasPreviousFrame;
+    private bool _latestUnread;                       // miniature de la dernière frame écrite mais pas encore lue
     private long _lastProcessTimestamp;
     private int _appliedMinIntervalMs = -1;
     private ScreenRegion _region;                     // zone moyennée (toute la surface par défaut)
@@ -157,68 +239,59 @@ public sealed class ScreenCapturer : IDisposable
     /// <param name="monitor">Écran à capturer (et adaptateur GPU à utiliser).</param>
     /// <param name="captureWindow">Si non nul, capture cette fenêtre au lieu de l'écran.</param>
     /// <param name="interrupt">Événement qui interrompt l'attente d'une frame (pause, changement d'écran, arrêt).</param>
-    public ScreenCapturer(MonitorInfo monitor, IntPtr captureWindow = default, WaitHandle? interrupt = null)
+    /// <param name="device">Device partagé de l'adaptateur de l'écran ; null = device propre à cette capture.</param>
+    public ScreenCapturer(MonitorInfo monitor, IntPtr captureWindow = default, WaitHandle? interrupt = null,
+        CaptureDevice? device = null)
     {
         IsWindowCapture = captureWindow != IntPtr.Zero;
         _waitHandles = interrupt is null ? new WaitHandle[] { _frameReady } : new[] { _frameReady, interrupt };
 
-        // Device D3D11 sur l'adaptateur qui pilote l'écran
-        using (IDXGIFactory1 factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>())
+        _gpu = device ?? new CaptureDevice(monitor.AdapterIndex);
+        _gpu.AddRef();
+        _device = _gpu.Device;
+        _context = _gpu.Context;
+
+        try
         {
-            factory.EnumAdapters1((uint)monitor.AdapterIndex, out IDXGIAdapter1 adapter).CheckError();
-            using (adapter)
+            // GraphicsCaptureItem : fenêtre ou moniteur
+            var interop = GraphicsCaptureItem.As<IGraphicsCaptureItemInterop>();
+            Guid iid = GraphicsCaptureItemGuid;
+            IntPtr itemAbi;
+            if (IsWindowCapture)
             {
-                D3D11.D3D11CreateDevice(
-                    adapter,
-                    DriverType.Unknown,
-                    DeviceCreationFlags.BgraSupport,
-                    new[] { FeatureLevel.Level_11_0, FeatureLevel.Level_10_1 },
-                    out _device,
-                    out _context).CheckError();
+                itemAbi = interop.CreateForWindow(captureWindow, ref iid);
             }
-        }
+            else
+            {
+                IntPtr hMonitor = MonitorService.GetMonitorHandle(monitor.DeviceName);
+                if (hMonitor == IntPtr.Zero)
+                    throw new InvalidOperationException($"Écran introuvable : {monitor.DeviceName}");
+                itemAbi = interop.CreateForMonitor(hMonitor, ref iid);
+            }
+            try { _item = GraphicsCaptureItem.FromAbi(itemAbi); }
+            finally { Marshal.Release(itemAbi); }
 
-        // Wrapper WinRT du device pour le frame pool
-        using (IDXGIDevice dxgiDevice = _device!.QueryInterface<IDXGIDevice>())
+            _width = _item.Size.Width;
+            _height = _item.Size.Height;
+            if (_width < 1 || _height < 1)
+                throw new InvalidOperationException("Cible de capture sans surface.");
+            CreateScalingResources(_width, _height);
+
+            _framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
+                _gpu.WinrtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, _item.Size);
+            _framePool.FrameArrived += (_, _) => _frameReady.Set();
+            _item.Closed += (_, _) => { _closed = true; _frameReady.Set(); };
+
+            _session = _framePool.CreateCaptureSession(_item);
+            TrySet(() => _session.IsCursorCaptureEnabled = false);
+            TrySet(() => _session.IsBorderRequired = false);
+            _session.StartCapture();
+        }
+        catch
         {
-            Marshal.ThrowExceptionForHR(CreateDirect3D11DeviceFromDXGIDevice(dxgiDevice.NativePointer, out IntPtr deviceAbi));
-            try { _winrtDevice = MarshalInterface<IDirect3DDevice>.FromAbi(deviceAbi); }
-            finally { Marshal.Release(deviceAbi); }
+            Dispose();   // rend sa référence au device partagé
+            throw;
         }
-
-        // GraphicsCaptureItem : fenêtre ou moniteur
-        var interop = GraphicsCaptureItem.As<IGraphicsCaptureItemInterop>();
-        Guid iid = GraphicsCaptureItemGuid;
-        IntPtr itemAbi;
-        if (IsWindowCapture)
-        {
-            itemAbi = interop.CreateForWindow(captureWindow, ref iid);
-        }
-        else
-        {
-            IntPtr hMonitor = MonitorService.GetMonitorHandle(monitor.DeviceName);
-            if (hMonitor == IntPtr.Zero)
-                throw new InvalidOperationException($"Écran introuvable : {monitor.DeviceName}");
-            itemAbi = interop.CreateForMonitor(hMonitor, ref iid);
-        }
-        try { _item = GraphicsCaptureItem.FromAbi(itemAbi); }
-        finally { Marshal.Release(itemAbi); }
-
-        _width = _item.Size.Width;
-        _height = _item.Size.Height;
-        if (_width < 1 || _height < 1)
-            throw new InvalidOperationException("Cible de capture sans surface.");
-        CreateScalingResources(_width, _height);
-
-        _framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
-            _winrtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, _item.Size);
-        _framePool.FrameArrived += (_, _) => _frameReady.Set();
-        _item.Closed += (_, _) => { _closed = true; _frameReady.Set(); };
-
-        _session = _framePool.CreateCaptureSession(_item);
-        TrySet(() => _session.IsCursorCaptureEnabled = false);
-        TrySet(() => _session.IsBorderRequired = false);
-        _session.StartCapture();
     }
 
     /// <summary>Applique un réglage optionnel de session, absent sur les vieilles versions de Windows.</summary>
@@ -239,11 +312,6 @@ public sealed class ScreenCapturer : IDisposable
         }
         SmallWidth = w;
         SmallHeight = h;
-
-        var (vertexCode, pixelCode) = ShaderBytecode.Value;
-        _vertexShader = _device!.CreateVertexShader(vertexCode);
-        _pixelShader = _device.CreatePixelShader(pixelCode);
-        _sampler = _device.CreateSamplerState(SamplerDescription.LinearClamp);
 
         _region = new ScreenRegion(0, 0, width, height);
         var shaderParams = ShaderParamsFor(_region);
@@ -364,9 +432,9 @@ public sealed class ScreenCapturer : IDisposable
     {
         var context = _context!;
         context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
-        context.VSSetShader(_vertexShader);
-        context.PSSetShader(_pixelShader);
-        context.PSSetSampler(0, _sampler);
+        context.VSSetShader(_gpu.VertexShader);
+        context.PSSetShader(_gpu.PixelShader);
+        context.PSSetSampler(0, _gpu.Sampler);
         context.PSSetConstantBuffer(0, _params);
         context.PSSetShaderResource(0, source);
         context.RSSetViewport(0, 0, SmallWidth, SmallHeight);
@@ -375,44 +443,67 @@ public sealed class ScreenCapturer : IDisposable
         context.PSSetShaderResource(0, null!);   // ne retient pas la texture du pool dans le contexte
     }
 
+    /// <summary>Signalé à l'arrivée d'une frame (ou à la fermeture de la cible) : permet d'attendre plusieurs écrans à la fois.</summary>
+    public WaitHandle FrameReady => _frameReady;
+
     /// <summary>
     /// Attend une nouvelle frame (au plus <paramref name="timeoutMs"/> ms, ou jusqu'au signal
-    /// d'interruption). Si moins de <paramref name="minIntervalMs"/> ms se sont écoulées depuis
-    /// le dernier traitement, la frame est ignorée sans travail GPU (Skipped). Sinon remplit
-    /// <paramref name="bgraBuffer"/> (SmallWidth × SmallHeight × 4, format BGRA) avec la
-    /// miniature de la frame précédente (lecture double-buffer, décalage d'une frame).
-    /// Lève une exception si la session est fermée ou si la résolution a changé :
-    /// l'appelant doit alors recréer le capturer.
+    /// d'interruption), puis la traite comme <see cref="TryReadFrame"/>.
     /// </summary>
     public CaptureResult TryCaptureFrame(int timeoutMs, int minIntervalMs, byte[] bgraBuffer)
+    {
+        EnsureUsable();
+        ApplyMinInterval(minIntervalMs);
+        if (WaitHandle.WaitAny(_waitHandles, timeoutMs) != 0)
+            return CaptureResult.Timeout; // délai écoulé ou attente interrompue
+        return TryReadFrame(minIntervalMs, bgraBuffer);
+    }
+
+    private void EnsureUsable()
     {
         if (_framePool is null || _context is null || _session is null)
             throw new InvalidOperationException("Capturer non initialisé.");
         if (_closed)
             throw new InvalidOperationException("Session de capture fermée.");
+    }
 
-        // Cadence imposée au compositeur : il ne copie plus les frames qu'on jetterait
-        if (minIntervalMs != _appliedMinIntervalMs)
-        {
-            _appliedMinIntervalMs = minIntervalMs;
-            if (SupportsMinUpdateInterval)
-                TrySet(() => _session.MinUpdateInterval = Pacing.MinInterval(minIntervalMs));
-        }
+    /// <summary>Cadence imposée au compositeur : il ne copie plus les frames qu'on jetterait.</summary>
+    private void ApplyMinInterval(int minIntervalMs)
+    {
+        if (minIntervalMs == _appliedMinIntervalMs)
+            return;
+        _appliedMinIntervalMs = minIntervalMs;
+        if (SupportsMinUpdateInterval)
+            TrySet(() => _session!.MinUpdateInterval = Pacing.MinInterval(minIntervalMs));
+    }
 
-        if (WaitHandle.WaitAny(_waitHandles, timeoutMs) != 0)
-            return CaptureResult.Timeout; // délai écoulé ou attente interrompue
-        if (_closed)
-            throw new InvalidOperationException("Session de capture fermée.");
+    /// <summary>
+    /// Traite la frame la plus récente sans attendre (Timeout s'il n'y en a pas). Si moins de
+    /// <paramref name="minIntervalMs"/> ms se sont écoulées depuis le dernier traitement, la frame
+    /// est ignorée sans travail GPU (Skipped). Sinon remplit <paramref name="bgraBuffer"/>
+    /// (SmallWidth × SmallHeight × 4, format BGRA) avec la miniature de la frame précédente
+    /// (lecture double-buffer, décalage d'une frame).
+    /// Lève une exception si la session est fermée ou si la résolution a changé :
+    /// l'appelant doit alors recréer le capturer.
+    /// </summary>
+    public CaptureResult TryReadFrame(int minIntervalMs, byte[] bgraBuffer)
+    {
+        EnsureUsable();
+        ApplyMinInterval(minIntervalMs);
 
         // Ne garde que la frame la plus récente si plusieurs se sont accumulées
         Direct3D11CaptureFrame? frame = null;
-        while (_framePool.TryGetNextFrame() is { } next)
+        while (_framePool!.TryGetNextFrame() is { } next)
         {
             frame?.Dispose();
             frame = next;
         }
         if (frame is null)
+        {
+            if (_closed)
+                throw new InvalidOperationException("Session de capture fermée.");
             return CaptureResult.Timeout;
+        }
 
         if (minIntervalMs > 0 && !Pacing.IsDue(_lastProcessTimestamp, minIntervalMs))
         {
@@ -449,12 +540,42 @@ public sealed class ScreenCapturer : IDisposable
             frame.Dispose();
         }
 
-        _context.CopyResource(_staging[_stagingWrite]!, _smallTexture!);
+        _context!.CopyResource(_staging[_stagingWrite]!, _smallTexture!);
 
         // Relit la miniature écrite à la frame précédente : le GPU a eu tout l'intervalle
         // pour la terminer, Map ne bloque pas. (Première frame : on relit la courante.)
         int read = _hasPreviousFrame ? 1 - _stagingWrite : _stagingWrite;
-        MappedSubresource mapped = _context.Map(_staging[read]!, 0, MapMode.Read);
+        CopyThumbnail(read, bgraBuffer);
+        _latestUnread = read != _stagingWrite;
+
+        _stagingWrite = 1 - _stagingWrite;
+        _hasPreviousFrame = true;
+        return CaptureResult.Frame;
+    }
+
+    /// <summary>
+    /// Vrai si la miniature de la dernière frame n'a pas encore été lue (lecture décalée d'une
+    /// frame) : quand l'image se fige, il faut la lire avec <see cref="TryReadLatest"/>, sinon la
+    /// lampe resterait sur l'avant-dernière image.
+    /// </summary>
+    public bool HasUnreadFrame => _latestUnread && !_closed;
+
+    /// <summary>
+    /// Lit la miniature de la dernière frame traitée (à appeler une fois l'image figée : le GPU a
+    /// fini depuis longtemps, Map ne bloque pas). False s'il n'y a rien de nouveau.
+    /// </summary>
+    public bool TryReadLatest(byte[] bgraBuffer)
+    {
+        if (!HasUnreadFrame)
+            return false;
+        CopyThumbnail(1 - _stagingWrite, bgraBuffer);
+        _latestUnread = false;
+        return true;
+    }
+
+    private void CopyThumbnail(int staging, byte[] bgraBuffer)
+    {
+        MappedSubresource mapped = _context.Map(_staging[staging]!, 0, MapMode.Read);
         try
         {
             int rowBytes = SmallWidth * 4;
@@ -466,21 +587,24 @@ public sealed class ScreenCapturer : IDisposable
         }
         finally
         {
-            _context.Unmap(_staging[read]!, 0);
+            _context.Unmap(_staging[staging]!, 0);
         }
-
-        _stagingWrite = 1 - _stagingWrite;
-        _hasPreviousFrame = true;
-        return CaptureResult.Frame;
     }
+
+    private bool _disposed;
 
     public void Dispose()
     {
+        if (_disposed)
+            return;
+        _disposed = true;
         _closed = true;
         try { _session?.Dispose(); } catch { }
         try { _framePool?.Dispose(); } catch { }
         _item = null;
-        try { _winrtDevice?.Dispose(); } catch { }
+        // Device partagé : rien de cette capture ne doit rester lié au contexte (chaque rendu
+        // redéfinit tout l'état dont il a besoin)
+        try { _context.ClearState(); } catch { }
         ClearSourceViews();
         _copySourceView?.Dispose();
         _copySource?.Dispose();
@@ -489,11 +613,7 @@ public sealed class ScreenCapturer : IDisposable
         _smallTarget?.Dispose();
         _smallTexture?.Dispose();
         _params?.Dispose();
-        _sampler?.Dispose();
-        _pixelShader?.Dispose();
-        _vertexShader?.Dispose();
-        _context?.Dispose();
-        _device?.Dispose();
+        _gpu.Release();
         _frameReady.Dispose();
     }
 }

@@ -34,7 +34,8 @@ GoveeScreen lit la couleur de votre écran et l'envoie à une lampe Govee sur vo
 - **Couleur moyenne ou dominante** : la lampe prend au choix la couleur moyenne de l'écran ou sa teinte vive la plus présente, plus fidèle sur une image sombre ou chargée.
 - **Échantillonnage intelligent** : bandes noires (letterbox) détectées et ignorées, barre des tâches exclue hors plein écran, transitions lissées (désactivable).
 - **Détection des lampes** : trouve les lampes Govee du réseau (multicast) et teste la connexion.
-- **Choix de l'écran** suivi par la lampe, avec le vrai nom commercial des moniteurs.
+- **Plusieurs écrans** : la lampe suit un écran ou les couleurs combinées de plusieurs (chacun compte autant), avec le vrai nom commercial des moniteurs.
+- **Priorité au plein écran** : en option, quand un jeu ou une vidéo est en plein écran, la lampe ne suit que son écran ; avec plusieurs applications en plein écran, celle utilisée en dernier l'emporte, ou le type d'application (jeu, vidéo, autre) ou un ordre des écrans choisi.
 - **Intensité** : multiplicateur de luminosité 50 %, 100 %, 200 % ou *Max*.
 - **Verrouillage de session** : en option, pause et lampe éteinte au verrouillage de Windows, rallumée dès que l'écran de verrouillage s'allume.
 - **Écran inactif** : en option, lampe éteinte quand l'image ne change plus et que personne n'a touché au clavier ni à la souris depuis un moment (10 minutes par défaut) ; elle se rallume au prochain changement.
@@ -80,7 +81,7 @@ L'application consulte les Releases GitHub au démarrage puis toutes les 12 heur
 
 1. Dans l'app Govee Home, activez **LAN Control** pour votre lampe.
 2. Dans GoveeScreen, ouvrez **Lampe** et cliquez sur **Rechercher** : choisissez votre lampe dans la liste, ou tapez son adresse IP puis Entrée. **Tester** vérifie qu'elle répond.
-3. Sur **Écran**, choisissez le moniteur que la lampe doit suivre.
+3. Sur **Écran**, choisissez le ou les moniteurs que la lampe doit suivre.
 4. C'est tout : la lampe suit votre écran. Fermez la fenêtre, GoveeScreen continue dans la zone de notification (clic gauche : ouvrir, clic droit : actions rapides).
 
 Astuce : donnez une adresse IP fixe à la lampe (réservation DHCP dans votre box), sinon elle peut changer après un redémarrage de la box.

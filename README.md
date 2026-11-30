@@ -34,7 +34,8 @@ GoveeScreen reads the color of your screen and sends it to a Govee light over yo
 - **Average or dominant color**: the lamp takes either the mean color of the screen or its most present vivid hue, truer on dark or busy images.
 - **Smart sampling**: black bars (letterbox) are detected and ignored, the taskbar is left out outside full screen, colors are smoothed between frames (can be turned off).
 - **Lamp discovery**: finds the Govee lights on your network (multicast) and tests the connection.
-- **Display choice**: pick which monitor the lamp follows, with the monitors' real model names.
+- **Several displays**: the lamp follows one display or the combined colors of several (each counts the same), with the monitors' real model names.
+- **Full screen first**: optionally, when a game or a video is in full screen, the lamp follows only its display; with several full-screen apps, the one used last wins, or the app type (game, video, other) or a display order you choose.
 - **Intensity**: 50 %, 100 %, 200 % or *Max* brightness multiplier.
 - **Session lock**: optionally pause and turn the lamp off when you lock Windows, and turn it back on as soon as the lock screen lights up.
 - **Idle screen**: optionally turn the lamp off when the picture has not changed and nobody has touched the keyboard or mouse for a while (10 minutes by default); it turns back on at the next change.
@@ -80,7 +81,7 @@ The app checks GitHub Releases at startup and then every 12 hours, downloads new
 
 1. In the Govee Home app, turn on **LAN Control** for your lamp.
 2. In GoveeScreen, open **Lamp** and click **Search**: pick your lamp in the list, or type its IP address and press Enter. **Test** checks that it answers.
-3. On **Display**, choose the monitor the lamp should follow.
+3. On **Display**, choose the monitor (or monitors) the lamp should follow.
 4. That's it: the lamp follows your screen. Close the window, GoveeScreen keeps running in the notification area (left click: open, right click: quick actions).
 
 Tip: give the lamp a fixed IP address (DHCP reservation in your router), otherwise it may change after a reboot of the router.

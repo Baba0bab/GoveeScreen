@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- *Display → Source displays*: choose several displays. The lamp takes the color of all of them together, each display counting as much as the others whatever its resolution (black bars are still detected display by display). Several displays can also be ticked from the home page and the tray menu; at least one stays selected.
+- *Display → Full screen → Follow only the full-screen app*: when an app is in full screen (game, video), the lamp follows only its display, then returns to the chosen displays when it leaves full screen. Off by default. Its options:
+  - *Displays watched*: only the chosen displays, or all of them (a full-screen app on a display that is not chosen counts too).
+  - *Several apps in full screen*: follow the app used last (default), the app type (*Game*, *Video*, *Other*, in an order you choose), or a fixed display order. Games are recognized through the Windows Game Bar and the game store folders (Steam, Epic, GOG, Xbox, Ubisoft, EA…), videos are web browsers and video players; the type of an app that is detected wrongly can be set by hand.
+- The home page shows the full-screen app the lamp is following.
+
+### Changed
+- Full-screen apps are detected on every display, not only for the window in the foreground: a video left in full screen on a second display while you work on another one is seen.
+- Displays captured together share one Direct3D device per graphics card: three displays use about as much memory as one.
+- *Home → Display*: the display buttons can be combined; beyond four monitors, a button opens the *Display* page instead of the drop-down.
+
+### Fixed
+- When the picture stops changing right after a change (a slide, a paused video, a window that just opened), the lamp now takes the final image: it used to keep the one before it, and smoothing could stop halfway to the new color.
+
 ## [2.2.0] - 2026-11-30
 
 ### Added

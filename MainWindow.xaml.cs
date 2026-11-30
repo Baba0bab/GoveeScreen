@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -100,6 +101,7 @@ public partial class MainWindow : Window
         SyncColorModeSegments();
         SyncPauseState();
         SyncMonitors();
+        SyncFullscreen();
 
         NavHome.IsChecked = true;
         ShowPage(0, animate: false);
@@ -266,78 +268,79 @@ public partial class MainWindow : Window
         _updatingUi = true;
         if (!ReferenceEquals(MonitorsList.ItemsSource, _app.Monitors))
             MonitorsList.ItemsSource = _app.Monitors;
-        MonitorsList.SelectedItem = _app.SelectedMonitor;
+        foreach (var monitor in _app.Monitors)
+        {
+            bool selected = _app.SelectedMonitors.Contains(monitor);
+            if (MonitorsList.SelectedItems.Contains(monitor) == selected)
+                continue;
+            if (selected)
+                MonitorsList.SelectedItems.Add(monitor);
+            else
+                MonitorsList.SelectedItems.Remove(monitor);
+        }
         _updatingUi = wasUpdating;
 
         bool any = _app.Monitors.Count > 0;
         MonitorsList.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
         NoMonitorPlaceholder.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
+        // Plein écran : sans second écran, il n'y a rien à choisir
+        FullscreenSection.Visibility = _app.Monitors.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        MonitorsHint.Visibility = FullscreenSection.Visibility;
         SyncHomeMonitors();
+        SyncScreenOrder();
         UpdateSummaryTiles();
     }
 
-    /// <summary>Au-delà, les segments de l'accueil laissent place à une liste déroulante.</summary>
+    /// <summary>Au-delà, les segments de l'accueil laissent place à un lien vers la page Écran.</summary>
     private const int MaxMonitorSegments = 4;
 
     /// <summary>Liste d'écrans d'où viennent les segments de l'accueil.</summary>
     private List<MonitorInfo>? _homeMonitors;
 
     /// <summary>
-    /// Choix de l'écran sur l'accueil : un segment par écran, reconstruits à chaque synchronisation
-    /// (la liste change au branchement d'un écran ou sur « Actualiser »). Masqué s'il n'y a qu'un écran.
+    /// Choix des écrans sur l'accueil : un segment à bascule par écran, reconstruits quand la liste
+    /// change (branchement d'un écran, « Actualiser »). Masqué s'il n'y a qu'un écran.
     /// </summary>
     private void SyncHomeMonitors()
     {
         var monitors = _app.Monitors;
         var wasUpdating = _updatingUi;
         _updatingUi = true;
+        MonitorMoreButton.Content = _app.MonitorsLabel(followFocus: false);
 
-        // Même liste (simple changement d'écran) : on ne reconstruit pas les segments en plein clic
+        // Même liste (simple changement de sélection) : on ne reconstruit pas les segments en plein clic
         if (ReferenceEquals(_homeMonitors, monitors))
         {
-            foreach (var segment in MonitorSegments.Children.OfType<RadioButton>())
-                segment.IsChecked = Equals(segment.Tag, _app.SelectedMonitor);
-            MonitorCombo.SelectedItem = MonitorCombo.Items.OfType<ComboBoxItem>()
-                .FirstOrDefault(item => Equals(item.Tag, _app.SelectedMonitor));
+            foreach (var segment in MonitorSegments.Children.OfType<ToggleButton>())
+                segment.IsChecked = segment.Tag is MonitorInfo m && _app.SelectedMonitors.Contains(m);
             _updatingUi = wasUpdating;
             return;
         }
         _homeMonitors = monitors;
 
         HomeMonitorCard.Visibility = monitors.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-        bool useCombo = monitors.Count > MaxMonitorSegments;
-        MonitorSegmentsHost.Visibility = useCombo ? Visibility.Collapsed : Visibility.Visible;
-        MonitorCombo.Visibility = useCombo ? Visibility.Visible : Visibility.Collapsed;
+        bool useLink = monitors.Count > MaxMonitorSegments;
+        MonitorSegmentsHost.Visibility = useLink ? Visibility.Collapsed : Visibility.Visible;
+        MonitorMoreButton.Visibility = useLink ? Visibility.Visible : Visibility.Collapsed;
         MonitorSegments.Children.Clear();
-        MonitorCombo.Items.Clear();
 
         var labels = MonitorLabels(monitors);
-        for (int i = 0; i < monitors.Count; i++)
+        for (int i = 0; i < monitors.Count && !useLink; i++)
         {
             var monitor = monitors[i];
-            bool selected = monitor == _app.SelectedMonitor;
             string tooltip = monitor.IsPrimary ? $"{monitor.Resolution} · {Loc.T("Display.Primary")}" : monitor.Resolution;
-            if (useCombo)
+            var segment = new ToggleButton
             {
-                var item = new ComboBoxItem { Content = labels[i], Tag = monitor, ToolTip = tooltip };
-                MonitorCombo.Items.Add(item);
-                if (selected)
-                    MonitorCombo.SelectedItem = item;
-            }
-            else
-            {
-                var segment = new RadioButton
-                {
-                    Style = (Style)FindResource("Segment"),
-                    GroupName = "HomeMonitor",
-                    Tag = monitor,
-                    ToolTip = tooltip,
-                    Content = new TextBlock { Text = labels[i], MaxWidth = 160, TextTrimming = TextTrimming.CharacterEllipsis },
-                    IsChecked = selected
-                };
-                segment.Checked += MonitorSegment_Checked;
-                MonitorSegments.Children.Add(segment);
-            }
+                Style = (Style)FindResource("ToggleSegment"),
+                Margin = new Thickness(i == 0 ? 0 : 2, 0, 0, 0),   // deux écrans cochés côte à côte restent distincts
+                Tag = monitor,
+                ToolTip = tooltip,
+                Content = new TextBlock { Text = labels[i], MaxWidth = 160, TextTrimming = TextTrimming.CharacterEllipsis },
+                IsChecked = _app.SelectedMonitors.Contains(monitor)
+            };
+            segment.Checked += MonitorSegment_Changed;
+            segment.Unchecked += MonitorSegment_Changed;
+            MonitorSegments.Children.Add(segment);
         }
         _updatingUi = wasUpdating;
     }
@@ -357,17 +360,16 @@ public partial class MainWindow : Window
         return labels;
     }
 
-    private void MonitorSegment_Checked(object sender, RoutedEventArgs e)
+    private void MonitorSegment_Changed(object sender, RoutedEventArgs e)
     {
-        if (!_updatingUi && sender is RadioButton { Tag: MonitorInfo monitor })
-            _app.SelectMonitor(monitor);
+        if (_updatingUi || sender is not ToggleButton { Tag: MonitorInfo monitor } segment)
+            return;
+        // Le dernier écran choisi ne se décoche pas
+        if (!_app.SetMonitorSelected(monitor, segment.IsChecked == true))
+            SyncHomeMonitors();
     }
 
-    private void MonitorCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_updatingUi && MonitorCombo.SelectedItem is ComboBoxItem { Tag: MonitorInfo monitor })
-            _app.SelectMonitor(monitor);
-    }
+    private void MonitorMore_Click(object sender, RoutedEventArgs e) => NavigateTo(2);
 
     private void RefreshMonitors_Click(object sender, RoutedEventArgs e) => _app.LoadMonitors();
 
@@ -375,10 +377,332 @@ public partial class MainWindow : Window
     {
         if (_updatingUi)
             return;
-        if (MonitorsList.SelectedItem is MonitorInfo monitor)
-            _app.SelectMonitor(monitor);
-        else
-            SyncMonitors(); // Ctrl+clic : on ne désélectionne pas
+        bool refused = false;
+        foreach (var monitor in e.AddedItems.OfType<MonitorInfo>())
+            _app.SetMonitorSelected(monitor, true);
+        foreach (var monitor in e.RemovedItems.OfType<MonitorInfo>())
+            refused |= !_app.SetMonitorSelected(monitor, false);
+        // Dernier écran décoché : on le recoche, après la fin de la sélection en cours
+        if (refused)
+            Dispatcher.BeginInvoke(SyncMonitors);
+    }
+
+    // ===== Plein écran =====
+
+    /// <summary>Ordres possibles des trois types d'application, proposés dans une liste.</summary>
+    private static readonly AppCategory[][] TypeOrders =
+    {
+        new[] { AppCategory.Game, AppCategory.Video, AppCategory.Other },
+        new[] { AppCategory.Game, AppCategory.Other, AppCategory.Video },
+        new[] { AppCategory.Video, AppCategory.Game, AppCategory.Other },
+        new[] { AppCategory.Video, AppCategory.Other, AppCategory.Game },
+        new[] { AppCategory.Other, AppCategory.Game, AppCategory.Video },
+        new[] { AppCategory.Other, AppCategory.Video, AppCategory.Game }
+    };
+
+    private static string CategoryLabel(AppCategory category) => Loc.T(category switch
+    {
+        AppCategory.Game => "Display.TypeGame",
+        AppCategory.Video => "Display.TypeVideo",
+        _ => "Display.TypeOther"
+    });
+
+    private void SyncFullscreen()
+    {
+        var wasUpdating = _updatingUi;
+        _updatingUi = true;
+        var config = _app.Config;
+        FullscreenSwitch.IsChecked = config.FullscreenSingleScreen;
+        CheckSegment(FullscreenScopeSegments, config.FullscreenAnyScreen ? "any" : "selected");
+        var priority = FullscreenPolicy.ParsePriority(config.FullscreenPriority);
+        FullscreenPriorityCombo.SelectedItem = FullscreenPriorityCombo.Items.OfType<ComboBoxItem>()
+            .First(item => (string)item.Tag == FullscreenPolicy.FormatPriority(priority));
+        TypePriorityPanel.Visibility = priority == FullscreenPriority.AppType ? Visibility.Visible : Visibility.Collapsed;
+        ScreenOrderCard.Visibility = priority == FullscreenPriority.ScreenOrder ? Visibility.Visible : Visibility.Collapsed;
+
+        if (RunningAppsCombo.Items.Count == 0)
+        {
+            RunningAppsCombo.Items.Add(AppPickPlaceholder());
+            RunningAppsCombo.SelectedIndex = 0;
+        }
+        if (TypeOrderCombo.Items.Count == 0)
+        {
+            foreach (var order in TypeOrders)
+                TypeOrderCombo.Items.Add(new ComboBoxItem { Content = string.Join("  ›  ", order.Select(CategoryLabel)), Tag = order });
+        }
+        var current = FullscreenPolicy.ParseTypeOrder(config.FullscreenTypeOrder);
+        TypeOrderCombo.SelectedItem = TypeOrderCombo.Items.OfType<ComboBoxItem>()
+            .FirstOrDefault(item => ((AppCategory[])item.Tag).SequenceEqual(current)) ?? TypeOrderCombo.Items[0];
+        _updatingUi = wasUpdating;
+
+        SyncAppCategories();
+        SyncScreenOrder();
+        SyncFullscreenEnabled();
+    }
+
+    /// <summary>Les cartes simples ne s'estompent pas d'elles-mêmes quand l'option est coupée.</summary>
+    private void SyncFullscreenEnabled()
+    {
+        double opacity = FullscreenSwitch.IsChecked == true ? 1 : 0.45;
+        AppCategoriesCard.Opacity = opacity;
+        ScreenOrderCard.Opacity = opacity;
+    }
+
+    private void FullscreenSwitch_Changed(object sender, RoutedEventArgs e)
+    {
+        SyncFullscreenEnabled();
+        if (_updatingUi)
+            return;
+        _app.SetFullscreenSingleScreen(FullscreenSwitch.IsChecked == true);
+    }
+
+    private void FullscreenScope_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_updatingUi || sender is not RadioButton { Tag: string tag })
+            return;
+        _app.SetFullscreenAnyScreen(tag == "any");
+    }
+
+    private void FullscreenPriorityCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingUi || FullscreenPriorityCombo.SelectedItem is not ComboBoxItem { Tag: string tag })
+            return;
+        _app.SetFullscreenPriority(FullscreenPolicy.ParsePriority(tag));
+        SyncFullscreen();
+    }
+
+    private void TypeOrderCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingUi || TypeOrderCombo.SelectedItem is not ComboBoxItem { Tag: AppCategory[] order })
+            return;
+        _app.SetFullscreenTypeOrder(order);
+    }
+
+    // ----- Types forcés par application -----
+
+    /// <summary>Une ligne par application au type forcé : nom de l'exe, type, retrait.</summary>
+    private void SyncAppCategories()
+    {
+        AppCategoryRows.Children.Clear();
+        var categories = _app.Config.AppCategories ?? new Dictionary<string, string>();
+        foreach (var (exe, value) in categories.OrderBy(c => c.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            if (FullscreenPolicy.ParseCategory(value) is not { } category)
+                continue;
+            var row = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var name = new TextBlock
+            {
+                Text = _appNames.GetValueOrDefault(exe) is { } friendly ? $"{friendly} ({exe})" : exe,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 0, 12, 0),
+                ToolTip = exe
+            };
+            row.Children.Add(name);
+
+            var segments = new StackPanel { Orientation = Orientation.Horizontal };
+            foreach (var choice in FullscreenPolicy.DefaultTypeOrder)
+            {
+                var segment = new RadioButton
+                {
+                    Style = (Style)FindResource("Segment"),
+                    GroupName = "AppCategory:" + exe,
+                    Content = CategoryLabel(choice),
+                    Tag = (exe, choice),
+                    IsChecked = choice == category
+                };
+                segment.Checked += AppCategorySegment_Checked;
+                segments.Children.Add(segment);
+            }
+            var host = new Border { Style = (Style)FindResource("SegmentedHost"), Child = segments };
+            Grid.SetColumn(host, 1);
+            row.Children.Add(host);
+
+            var remove = new Button
+            {
+                Style = (Style)FindResource("IconButton"),
+                Content = "",
+                FontSize = 12,
+                Tag = exe,
+                Margin = new Thickness(4, 0, 0, 0),
+                ToolTip = Loc.T("Display.AppRemove")
+            };
+            System.Windows.Automation.AutomationProperties.SetName(remove, Loc.T("Display.AppRemove") + " " + exe);
+            remove.Click += RemoveApp_Click;
+            Grid.SetColumn(remove, 2);
+            row.Children.Add(remove);
+
+            AppCategoryRows.Children.Add(row);
+        }
+        AppCategoryRows.Visibility = AppCategoryRows.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Noms affichés des applications vues dans la liste des applications ouvertes (cette session).</summary>
+    private readonly Dictionary<string, string> _appNames = new(StringComparer.OrdinalIgnoreCase);
+    private readonly AppClassifier _classifier = new();
+
+    private void AppCategorySegment_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_updatingUi || sender is not RadioButton { Tag: ValueTuple<string, AppCategory> tag })
+            return;
+        _app.SetAppCategory(tag.Item1, tag.Item2);
+    }
+
+    private void RemoveApp_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string exe })
+            return;
+        _app.SetAppCategory(exe, null);
+        SyncAppCategories();
+    }
+
+    /// <summary>Applications ouvertes (fenêtre visible), avec le type détecté automatiquement.</summary>
+    private void RunningAppsCombo_DropDownOpened(object? sender, EventArgs e)
+    {
+        var forced = _app.Config.AppCategories ?? new Dictionary<string, string>();
+        var wasUpdating = _updatingUi;
+        _updatingUi = true;
+        RunningAppsCombo.Items.Clear();
+        RunningAppsCombo.Items.Add(AppPickPlaceholder());
+        foreach (var app in _classifier.RunningApps())
+        {
+            if (forced.ContainsKey(app.ExeName))
+                continue;
+            _appNames[app.ExeName] = app.DisplayName;
+            RunningAppsCombo.Items.Add(new ComboBoxItem
+            {
+                Content = Loc.T("Display.AppRunning", app.DisplayName, CategoryLabel(_classifier.ClassifyAuto(app.ExePath))),
+                ToolTip = app.ExePath,
+                Tag = app
+            });
+        }
+        if (RunningAppsCombo.Items.Count == 1)
+            RunningAppsCombo.Items.Add(new ComboBoxItem { Content = Loc.T("Display.AppNoneRunning"), IsEnabled = false });
+        RunningAppsCombo.SelectedIndex = 0;
+        _updatingUi = wasUpdating;
+        AddAppButton.IsEnabled = false;
+    }
+
+    /// <summary>Invite affichée tant qu'aucune application n'est choisie.</summary>
+    private static ComboBoxItem AppPickPlaceholder() => new()
+    {
+        Content = Loc.T("Display.AppPick"),
+        IsEnabled = false,
+        Visibility = Visibility.Collapsed   // pas dans la liste ouverte, seulement dans le champ
+    };
+
+    private void RunningAppsCombo_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        AddAppButton.IsEnabled = RunningAppsCombo.SelectedItem is ComboBoxItem { Tag: AppIdentity };
+
+    private void AddApp_Click(object sender, RoutedEventArgs e)
+    {
+        if (RunningAppsCombo.SelectedItem is not ComboBoxItem { Tag: AppIdentity app })
+            return;
+        AddApp(app.ExePath);
+        RunningAppsCombo.Items.Remove(RunningAppsCombo.SelectedItem);
+        RunningAppsCombo.SelectedIndex = 0;
+    }
+
+    private void BrowseApp_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Filter = Loc.T("Display.AppBrowseFilter") + " (*.exe)|*.exe",
+            CheckFileExists = true
+        };
+        if (dialog.ShowDialog(this) != true)
+            return;
+        _appNames[Path.GetFileName(dialog.FileName).ToLowerInvariant()] = AppClassifier.DisplayNameOf(dialog.FileName);
+        AddApp(dialog.FileName);
+    }
+
+    /// <summary>Ajoute une application avec le type détecté : il ne reste qu'à le corriger.</summary>
+    private void AddApp(string exePath)
+    {
+        _app.SetAppCategory(Path.GetFileName(exePath), _classifier.ClassifyAuto(exePath));
+        SyncAppCategories();
+    }
+
+    // ----- Ordre des écrans -----
+
+    private void SyncScreenOrder()
+    {
+        ScreenOrderRows.Children.Clear();
+        var order = _app.ScreenOrder();
+        var labels = MonitorLabels(order);
+        for (int i = 0; i < order.Count; i++)
+        {
+            var row = new Grid { Margin = new Thickness(0, 0, 0, i == order.Count - 1 ? 0 : 6) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var rank = new Border
+            {
+                Style = (Style)FindResource("Badge"),
+                Margin = new Thickness(0, 0, 12, 0),
+                MinWidth = 24,   // noms alignés quelle que soit la largeur du chiffre
+                Child = new TextBlock
+                {
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Text = (i + 1).ToString(CultureInfo.CurrentCulture),
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = (Brush)FindResource("AccentLightBrush")
+                }
+            };
+            row.Children.Add(rank);
+
+            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            text.Children.Add(new TextBlock { Text = labels[i], TextTrimming = TextTrimming.CharacterEllipsis });
+            text.Children.Add(new TextBlock
+            {
+                Text = order[i].IsPrimary ? $"{order[i].Resolution} · {Loc.T("Display.Primary")}" : order[i].Resolution,
+                Style = (Style)FindResource("Caption")
+            });
+            Grid.SetColumn(text, 1);
+            row.Children.Add(text);
+
+            row.Children.Add(OrderButton("", "Display.MoveUp", labels[i], order[i], -1, i > 0, 2));
+            row.Children.Add(OrderButton("", "Display.MoveDown", labels[i], order[i], +1, i < order.Count - 1, 3));
+            ScreenOrderRows.Children.Add(row);
+        }
+    }
+
+    private Button OrderButton(string glyph, string tooltipKey, string label, MonitorInfo monitor, int delta, bool enabled, int column)
+    {
+        var button = new Button
+        {
+            Style = (Style)FindResource("IconButton"),
+            Content = glyph,
+            FontSize = 12,
+            Tag = (monitor, delta),
+            IsEnabled = enabled,
+            ToolTip = Loc.T(tooltipKey)
+        };
+        System.Windows.Automation.AutomationProperties.SetName(button, $"{Loc.T(tooltipKey)} {label}");
+        button.Click += MoveScreen_Click;
+        Grid.SetColumn(button, column);
+        return button;
+    }
+
+    private void MoveScreen_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: ValueTuple<MonitorInfo, int> tag })
+            return;
+        var order = _app.ScreenOrder().ToList();
+        int from = order.IndexOf(tag.Item1);
+        int to = from + tag.Item2;
+        if (from < 0 || to < 0 || to >= order.Count)
+            return;
+        (order[from], order[to]) = (order[to], order[from]);
+        _app.SetFullscreenScreenOrder(order);
+        SyncScreenOrder();
     }
 
     // ===== Capture =====
@@ -769,7 +1093,7 @@ public partial class MainWindow : Window
     {
         var status = _app.Status;
         var color = _app.LastColor;
-        string monitorName = _app.SelectedMonitor?.Name ?? Loc.T("Status.NoMonitorSelected");
+        string monitorName = _app.MonitorsLabel();
 
         var (brushKey, heroStatus, detail) = status switch
         {
@@ -788,6 +1112,9 @@ public partial class MainWindow : Window
         SidebarStatusDot.Fill = statusBrush;
         HeroStatusText.Text = heroStatus;
         HeroMonitorText.Text = monitorName;
+        // Plein écran : la lampe ne suit que l'écran de cette application
+        if (_app.Focus is { } focus && status == EngineStatus.Active)
+            detail = Loc.T("Status.FullscreenDetail", focus.AppName.Length > 0 ? focus.AppName : Loc.T("Status.FullscreenApp"), detail);
         HeroDetailText.Text = detail;
         string title = AppController.StatusTitle(status);
         SidebarStatusText.Text = title;
@@ -814,7 +1141,7 @@ public partial class MainWindow : Window
             : string.IsNullOrEmpty(_app.Config.DeviceModel)
             ? _app.Config.DeviceIp
             : $"{_app.Config.DeviceModel} · {_app.Config.DeviceIp}";
-        TileDisplayText.Text = _app.SelectedMonitor?.Name ?? Loc.T("Status.NoMonitor");
+        TileDisplayText.Text = _app.Monitors.Count == 0 ? Loc.T("Status.NoMonitor") : _app.MonitorsLabel(followFocus: false);
         string fps = _app.Config.CaptureFpsAuto ? Loc.T("Display.Auto") : Loc.T("Home.Fps", _app.Config.CaptureFps);
         TileCaptureText.Text = _app.Config.SmoothTransitions ? Loc.T("Home.WithSmoothing", fps) : fps;
     }
