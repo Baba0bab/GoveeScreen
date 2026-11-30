@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Windows;
 using GoveeScreenV2.Core;
 
@@ -45,7 +46,7 @@ public partial class App : Application
     private static void WaitForPreviousInstance(string[] args)
     {
         int index = Array.IndexOf(args, WaitForArgument);
-        if (index < 0 || index + 1 >= args.Length || !int.TryParse(args[index + 1], out int pid))
+        if (index < 0 || index + 1 >= args.Length || !int.TryParse(args[index + 1], NumberStyles.None, CultureInfo.InvariantCulture, out int pid))
             return;
         try
         {

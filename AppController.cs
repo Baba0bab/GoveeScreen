@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime;
 using System.Windows;
 using System.Windows.Threading;
@@ -182,7 +183,7 @@ public sealed class AppController : IDisposable
         Process.Start(new ProcessStartInfo(exe)
         {
             UseShellExecute = false,
-            ArgumentList = { App.WaitForArgument, Environment.ProcessId.ToString() }
+            ArgumentList = { App.WaitForArgument, Environment.ProcessId.ToString(CultureInfo.InvariantCulture) }
         })?.Dispose();
         Exit();
     }

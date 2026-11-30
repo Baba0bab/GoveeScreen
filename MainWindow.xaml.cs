@@ -724,8 +724,8 @@ public partial class MainWindow : Window
         var lines = markdown.Replace("\r", "").Split('\n')
             .Select(l => l.TrimEnd().TrimStart('#', ' ').Replace("**", "").Replace("`", ""))
             // Titre « [2.1.0] - date » (déjà affiché) et liens de référence « [2.1.0]: https://… »
-            .Where(l => !l.StartsWith('[') && !l.StartsWith('|') && !l.StartsWith("---"))
-            .Select(l => l.StartsWith("- ") ? "•  " + l[2..] : l);
+            .Where(l => !l.StartsWith('[') && !l.StartsWith('|') && !l.StartsWith("---", StringComparison.Ordinal))
+            .Select(l => l.StartsWith("- ", StringComparison.Ordinal) ? "•  " + l[2..] : l);
         return string.Join("\n", lines).Trim();
     }
 
