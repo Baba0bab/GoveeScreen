@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-05
+
 ### Added
 - *Display → Lamp source → Fixed color*: an entry next to the displays that gives the lamp a color of your choice instead of the screen, or keeps it off. Choose a ready-made color, your own (hue and saturation sliders, or a `#RRGGBB` code) or a white from warm to cool (the lamp's white LEDs, 2200 to 6500 K), with its own brightness. The fixed color replaces the displays: ticking it unticks them, ticking a display goes back to the screen, and unticking the last display selects it. It can also be picked from the home page and the tray menu (*Display*), and its settings can be changed before it is selected.
 - With *Follow only the full-screen app* on, the fixed color makes the lamp light up only for full-screen apps: choose *Off* and the lamp stays off until a game or a video goes full screen on any display, then fades back to the fixed color (or turns off) about 3 s after it leaves full screen.
@@ -68,7 +70,8 @@ First public release of GoveeScreen 2, a complete rewrite in C# / .NET 10 + WPF 
 - Automatic updates from GitHub Releases: checked at startup and every 12 hours, downloaded in the background (delta packages), installed when the app closes or right away with *Redémarrer et mettre à jour* (settings, side menu or tray menu). Automatic checks, automatic installation and pre-releases can be turned on or off in *Paramètres → Mises à jour*.
 - Settings of the Python version (`~/govee_config.json`) imported on the first launch.
 
-[Unreleased]: https://github.com/Baba0bab/GoveeScreen/compare/v2.3.0...HEAD
+[Unreleased]: https://github.com/Baba0bab/GoveeScreen/compare/v2.4.0...HEAD
+[2.4.0]: https://github.com/Baba0bab/GoveeScreen/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/Baba0bab/GoveeScreen/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/Baba0bab/GoveeScreen/compare/v2.1.0...v2.2.0
 [2.2.0-beta.1]: https://github.com/Baba0bab/GoveeScreen/compare/v2.1.0...v2.2.0-beta.1
