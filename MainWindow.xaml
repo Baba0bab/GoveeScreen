@@ -154,9 +154,9 @@
                             </Border>
                         </ui:SettingCard>
                         <!-- Choix des écrans en un clic : un bouton à bascule par écran, remplis dans le code
-                             (lien vers la page Écran au-delà de MaxMonitorSegments écrans), masqué s'il n'y a qu'un écran -->
+                             (lien vers la page Écran au-delà de MaxMonitorSegments écrans), masqué sans écran -->
                         <ui:SettingCard x:Name="HomeMonitorCard" Icon="&#xE7F4;" Header="{ui:Tr Nav.Display}"
-                                        Description="{ui:Tr Home.DisplayDesc}" Visibility="Collapsed">
+                                        Visibility="Collapsed">
                             <Grid>
                                 <Border x:Name="MonitorSegmentsHost" Style="{StaticResource SegmentedHost}">
                                     <StackPanel x:Name="MonitorSegments" Orientation="Horizontal"/>

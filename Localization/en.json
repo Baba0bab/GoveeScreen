@@ -48,7 +48,6 @@
   "Home.Rendering": "Rendering",
   "Home.Intensity": "Intensity",
   "Home.IntensityDesc": "Multiplies the brightness captured from the screen.",
-  "Home.DisplayDesc": "Displays whose colors the lamp reproduces (several can be combined), or a fixed color.",
   "Home.Configuration": "Configuration",
   "Home.TileDeviceTooltip": "Change lamp",
   "Home.TileDisplayTooltip": "Change display",

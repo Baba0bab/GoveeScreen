@@ -48,7 +48,6 @@
   "Home.Rendering": "Darstellung",
   "Home.Intensity": "Intensität",
   "Home.IntensityDesc": "Vervielfacht die vom Bildschirm erfasste Helligkeit.",
-  "Home.DisplayDesc": "Bildschirme, deren Farben die Lampe wiedergibt (mehrere lassen sich kombinieren), oder eine feste Farbe.",
   "Home.Configuration": "Konfiguration",
   "Home.TileDeviceTooltip": "Lampe wechseln",
   "Home.TileDisplayTooltip": "Bildschirm wechseln",

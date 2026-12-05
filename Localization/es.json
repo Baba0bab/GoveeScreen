@@ -48,7 +48,6 @@
   "Home.Rendering": "Renderizado",
   "Home.Intensity": "Intensidad",
   "Home.IntensityDesc": "Multiplica el brillo captado de la pantalla.",
-  "Home.DisplayDesc": "Pantallas cuyos colores reproduce la lámpara (se pueden combinar varias), o un color fijo.",
   "Home.Configuration": "Configuración",
   "Home.TileDeviceTooltip": "Cambiar de lámpara",
   "Home.TileDisplayTooltip": "Cambiar de pantalla",
