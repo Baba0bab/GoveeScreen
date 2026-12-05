@@ -41,6 +41,8 @@ $RECYCLE.BIN/
 # ===== Local data: never publish =====
 # Application configuration, if a test folder is created in the repository
 config.json
+# Local capture, kept out of the repository
+/docs/screenshots/color.png
 
 # ===== Velopack packages (scripts/pack.ps1) =====
 Releases/
