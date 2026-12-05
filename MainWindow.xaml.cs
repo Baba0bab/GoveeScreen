@@ -100,7 +100,9 @@ public partial class MainWindow : Window
         SyncFpsSegments();
         SyncColorModeSegments();
         SyncPauseState();
+        BuildFixedColorControls();
         SyncMonitors();
+        SyncFixedColor();
         SyncFullscreen();
 
         NavHome.IsChecked = true;
@@ -261,45 +263,75 @@ public partial class MainWindow : Window
 
     // ===== Écrans =====
 
+    /// <summary>Entrée « Couleur fixe », en tête de la liste des écrans.</summary>
+    private readonly FixedColorItem _fixedItem = new();
+
+    /// <summary>Liste d'écrans d'où viennent les éléments de la liste de la page Écran.</summary>
+    private List<MonitorInfo>? _listMonitors;
+
+    /// <summary>Sélection en cours dans la liste : elle reprend l'état de l'application après coup.</summary>
+    private bool _listSelecting;
+
     /// <summary>Liste des écrans et sélection, depuis l'état de l'application.</summary>
     internal void SyncMonitors()
     {
         var wasUpdating = _updatingUi;
         _updatingUi = true;
-        if (!ReferenceEquals(MonitorsList.ItemsSource, _app.Monitors))
-            MonitorsList.ItemsSource = _app.Monitors;
-        foreach (var monitor in _app.Monitors)
+        if (!ReferenceEquals(_listMonitors, _app.Monitors))
         {
-            bool selected = _app.SelectedMonitors.Contains(monitor);
-            if (MonitorsList.SelectedItems.Contains(monitor) == selected)
-                continue;
-            if (selected)
-                MonitorsList.SelectedItems.Add(monitor);
-            else
-                MonitorsList.SelectedItems.Remove(monitor);
+            _listMonitors = _app.Monitors;
+            MonitorsList.ItemsSource = new List<object> { _fixedItem }.Concat(_app.Monitors).ToList();
         }
+        if (!_listSelecting)
+            SyncListSelection();
         _updatingUi = wasUpdating;
 
         bool any = _app.Monitors.Count > 0;
-        MonitorsList.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        bool several = _app.Monitors.Count > 1;
         NoMonitorPlaceholder.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
-        // Plein écran : sans second écran, il n'y a rien à choisir
-        FullscreenSection.Visibility = _app.Monitors.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-        MonitorsHint.Visibility = FullscreenSection.Visibility;
+        MonitorsHint.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        // Couleur fixe et plein écran toujours affichés : réglables avant de s'en servir, et la page
+        // ne bouge pas quand on coche ou décoche la couleur fixe. L'écran surveillé et la priorité
+        // ne se choisissent qu'à partir de deux écrans.
+        FixedColorSection.Visibility = Visibility.Visible;
+        FullscreenSection.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        FullscreenMultiOptions.Visibility = several ? Visibility.Visible : Visibility.Collapsed;
+        SyncFullscreenScope();
         SyncHomeMonitors();
         SyncScreenOrder();
         UpdateSummaryTiles();
     }
 
-    /// <summary>Au-delà, les segments de l'accueil laissent place à un lien vers la page Écran.</summary>
+    /// <summary>Éléments sélectionnés de la liste : la couleur fixe ou les écrans choisis.</summary>
+    private void SyncListSelection()
+    {
+        var wasUpdating = _updatingUi;
+        _updatingUi = true;
+        foreach (var item in MonitorsList.Items)
+        {
+            bool selected = item is FixedColorItem ? _app.UsesFixedColor : item is MonitorInfo m && _app.SelectedMonitors.Contains(m);
+            if (MonitorsList.SelectedItems.Contains(item) == selected)
+                continue;
+            if (selected)
+                MonitorsList.SelectedItems.Add(item);
+            else
+                MonitorsList.SelectedItems.Remove(item);
+        }
+        _updatingUi = wasUpdating;
+    }
+
+    /// <summary>Au-delà (couleur fixe comprise), les segments de l'accueil laissent place à un lien vers la page Écran.</summary>
     private const int MaxMonitorSegments = 4;
 
     /// <summary>Liste d'écrans d'où viennent les segments de l'accueil.</summary>
     private List<MonitorInfo>? _homeMonitors;
 
+    private ToggleButton? _homeFixedSegment;
+    private System.Windows.Shapes.Ellipse? _homeFixedSwatch;
+
     /// <summary>
-    /// Choix des écrans sur l'accueil : un segment à bascule par écran, reconstruits quand la liste
-    /// change (branchement d'un écran, « Actualiser »). Masqué s'il n'y a qu'un écran.
+    /// Choix des écrans sur l'accueil : la couleur fixe puis un segment à bascule par écran,
+    /// reconstruits quand la liste change (branchement d'un écran, « Actualiser »). Masqué sans écran.
     /// </summary>
     private void SyncHomeMonitors()
     {
@@ -312,18 +344,24 @@ public partial class MainWindow : Window
         if (ReferenceEquals(_homeMonitors, monitors))
         {
             foreach (var segment in MonitorSegments.Children.OfType<ToggleButton>())
-                segment.IsChecked = segment.Tag is MonitorInfo m && _app.SelectedMonitors.Contains(m);
+                segment.IsChecked = segment.Tag is FixedColorItem
+                    ? _app.UsesFixedColor
+                    : segment.Tag is MonitorInfo m && _app.SelectedMonitors.Contains(m);
             _updatingUi = wasUpdating;
             return;
         }
         _homeMonitors = monitors;
 
-        HomeMonitorCard.Visibility = monitors.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-        bool useLink = monitors.Count > MaxMonitorSegments;
+        HomeMonitorCard.Visibility = monitors.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        bool useLink = monitors.Count + 1 > MaxMonitorSegments;
         MonitorSegmentsHost.Visibility = useLink ? Visibility.Collapsed : Visibility.Visible;
         MonitorMoreButton.Visibility = useLink ? Visibility.Visible : Visibility.Collapsed;
         MonitorSegments.Children.Clear();
+        _homeFixedSegment = null;
+        _homeFixedSwatch = null;
 
+        if (!useLink)
+            MonitorSegments.Children.Add(FixedColorSegment());
         var labels = MonitorLabels(monitors);
         for (int i = 0; i < monitors.Count && !useLink; i++)
         {
@@ -332,7 +370,7 @@ public partial class MainWindow : Window
             var segment = new ToggleButton
             {
                 Style = (Style)FindResource("ToggleSegment"),
-                Margin = new Thickness(i == 0 ? 0 : 2, 0, 0, 0),   // deux écrans cochés côte à côte restent distincts
+                Margin = new Thickness(2, 0, 0, 0),   // deux segments cochés côte à côte restent distincts
                 Tag = monitor,
                 ToolTip = tooltip,
                 Content = new TextBlock { Text = labels[i], MaxWidth = 160, TextTrimming = TextTrimming.CharacterEllipsis },
@@ -343,6 +381,46 @@ public partial class MainWindow : Window
             MonitorSegments.Children.Add(segment);
         }
         _updatingUi = wasUpdating;
+    }
+
+    /// <summary>Segment « Couleur fixe » de l'accueil : pastille de la couleur et nom.</summary>
+    private ToggleButton FixedColorSegment()
+    {
+        var color = _app.FixedColor;
+        _homeFixedSwatch = new System.Windows.Shapes.Ellipse
+        {
+            Width = 10,
+            Height = 10,
+            Margin = new Thickness(0, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Stroke = new SolidColorBrush(Color.FromArgb(0x50, 0xFF, 0xFF, 0xFF)),
+            StrokeThickness = 1,
+            Fill = SwatchBrush(color)
+        };
+        var content = new StackPanel { Orientation = Orientation.Horizontal };
+        content.Children.Add(_homeFixedSwatch);
+        content.Children.Add(new TextBlock { Text = Loc.T("Display.FixedColor"), MaxWidth = 160, TextTrimming = TextTrimming.CharacterEllipsis });
+        _homeFixedSegment = new ToggleButton
+        {
+            Style = (Style)FindResource("ToggleSegment"),
+            Tag = _fixedItem,
+            ToolTip = AppController.FixedColorDetail(color),
+            Content = content,
+            IsChecked = _app.UsesFixedColor
+        };
+        System.Windows.Automation.AutomationProperties.SetName(_homeFixedSegment, Loc.T("Display.FixedColor"));
+        _homeFixedSegment.Checked += MonitorSegment_Changed;
+        _homeFixedSegment.Unchecked += MonitorSegment_Changed;
+        return _homeFixedSegment;
+    }
+
+    /// <summary>Pastille de la couleur fixe : sa couleur (blanc approché), gris éteint si la lampe reste éteinte.</summary>
+    private Brush SwatchBrush(FixedColor color)
+    {
+        var (r, g, b) = color.DisplayColor;
+        var brush = new SolidColorBrush(color.Mode == FixedColorMode.Off ? _idleColor : Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
     }
 
     /// <summary>Nom commercial de chaque écran, numéroté quand plusieurs écrans portent le même.</summary>
@@ -362,11 +440,14 @@ public partial class MainWindow : Window
 
     private void MonitorSegment_Changed(object sender, RoutedEventArgs e)
     {
-        if (_updatingUi || sender is not ToggleButton { Tag: MonitorInfo monitor } segment)
+        if (_updatingUi || sender is not ToggleButton segment)
             return;
-        // Le dernier écran choisi ne se décoche pas
-        if (!_app.SetMonitorSelected(monitor, segment.IsChecked == true))
-            SyncHomeMonitors();
+        if (segment.Tag is FixedColorItem)
+            _app.SetFixedColorSelected(segment.IsChecked == true);
+        else if (segment.Tag is MonitorInfo monitor)
+            _app.SetMonitorSelected(monitor, segment.IsChecked == true);
+        // Couleur fixe et écrans s'excluent ; sans écran, la couleur fixe ne se décoche pas
+        SyncHomeMonitors();
     }
 
     private void MonitorMore_Click(object sender, RoutedEventArgs e) => NavigateTo(2);
@@ -377,14 +458,26 @@ public partial class MainWindow : Window
     {
         if (_updatingUi)
             return;
-        bool refused = false;
-        foreach (var monitor in e.AddedItems.OfType<MonitorInfo>())
-            _app.SetMonitorSelected(monitor, true);
-        foreach (var monitor in e.RemovedItems.OfType<MonitorInfo>())
-            refused |= !_app.SetMonitorSelected(monitor, false);
-        // Dernier écran décoché : on le recoche, après la fin de la sélection en cours
-        if (refused)
-            Dispatcher.BeginInvoke(SyncMonitors);
+        _listSelecting = true;
+        try
+        {
+            // Sélection remplacée d'un coup (UI Automation) : l'élément ajouté l'emporte
+            if (e.AddedItems.OfType<FixedColorItem>().Any())
+                _app.SetFixedColorSelected(true);
+            else if (e.RemovedItems.OfType<FixedColorItem>().Any() && !e.AddedItems.OfType<MonitorInfo>().Any())
+                _app.SetFixedColorSelected(false);
+            foreach (var monitor in e.AddedItems.OfType<MonitorInfo>())
+                _app.SetMonitorSelected(monitor, true);
+            foreach (var monitor in e.RemovedItems.OfType<MonitorInfo>())
+                _app.SetMonitorSelected(monitor, false);
+        }
+        finally
+        {
+            _listSelecting = false;
+        }
+        // Couleur fixe et écrans s'excluent : la liste reprend l'état de l'application, après la
+        // fin de la sélection en cours
+        Dispatcher.BeginInvoke(SyncListSelection);
     }
 
     // ===== Plein écran =====
@@ -413,7 +506,7 @@ public partial class MainWindow : Window
         _updatingUi = true;
         var config = _app.Config;
         FullscreenSwitch.IsChecked = config.FullscreenSingleScreen;
-        CheckSegment(FullscreenScopeSegments, config.FullscreenAnyScreen ? "any" : "selected");
+        SyncFullscreenScope();
         var priority = FullscreenPolicy.ParsePriority(config.FullscreenPriority);
         FullscreenPriorityCombo.SelectedItem = FullscreenPriorityCombo.Items.OfType<ComboBoxItem>()
             .First(item => (string)item.Tag == FullscreenPolicy.FormatPriority(priority));
@@ -443,9 +536,192 @@ public partial class MainWindow : Window
     /// <summary>Les cartes simples ne s'estompent pas d'elles-mêmes quand l'option est coupée.</summary>
     private void SyncFullscreenEnabled()
     {
-        double opacity = FullscreenSwitch.IsChecked == true ? 1 : 0.45;
+        bool on = FullscreenSwitch.IsChecked == true;
+        double opacity = on ? 1 : 0.45;
         AppCategoriesCard.Opacity = opacity;
         ScreenOrderCard.Opacity = opacity;
+        FullscreenScopeCard.IsEnabled = on && !_app.UsesFixedColor;
+    }
+
+    /// <summary>Écrans surveillés : avec la couleur fixe, aucun écran n'est choisi, tous le sont.</summary>
+    private void SyncFullscreenScope()
+    {
+        bool fixedColor = _app.UsesFixedColor;
+        CheckSegment(FullscreenScopeSegments, fixedColor || _app.Config.FullscreenAnyScreen ? "any" : "selected");
+        FullscreenScopeCard.Description = Loc.T(fixedColor ? "Display.FullscreenScopeFixedDesc" : "Display.FullscreenScopeDesc");
+        SyncFullscreenEnabled();
+    }
+
+    // ===== Couleur fixe =====
+
+    /// <summary>Couleurs prêtes : clé du nom, code.</summary>
+    private static readonly (string Key, string Hex)[] FixedPresets =
+    {
+        ("Color.Red", "#FF1A1A"), ("Color.Orange", "#FF7A1A"), ("Color.Amber", "#FFB21A"), ("Color.Yellow", "#FFE81A"),
+        ("Color.Green", "#2EE65C"), ("Color.Cyan", "#1AD9FF"), ("Color.Blue", "#1A4DFF"), ("Color.Violet", "#7A2EFF"),
+        ("Color.Magenta", "#E61AE6"), ("Color.Pink", "#FF3D8C")
+    };
+
+    /// <summary>Changement venu des curseurs teinte / saturation : ils ne sont pas repositionnés.</summary>
+    private bool _hueSlidersDriving;
+
+    /// <summary>Pastilles des couleurs prêtes et dégradés des curseurs (teinte, température).</summary>
+    private void BuildFixedColorControls()
+    {
+        foreach (var (key, hex) in FixedPresets)
+        {
+            FixedColor.TryParseHex(hex, out byte r, out byte g, out byte b);
+            var swatch = new RadioButton
+            {
+                Style = (Style)FindResource("ColorSwatch"),
+                GroupName = "FixedSwatch",
+                Background = new SolidColorBrush(Color.FromRgb(r, g, b)),
+                Tag = hex,
+                ToolTip = $"{Loc.T(key)} · {hex}"
+            };
+            System.Windows.Automation.AutomationProperties.SetName(swatch, Loc.T(key));
+            swatch.Checked += FixedSwatch_Checked;
+            FixedSwatches.Children.Add(swatch);
+        }
+
+        var hue = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
+        for (int degrees = 0; degrees <= 360; degrees += 30)
+        {
+            var (r, g, b) = FixedColor.FromHueSaturation(degrees, 1);
+            hue.GradientStops.Add(new GradientStop(Color.FromRgb(r, g, b), degrees / 360.0));
+        }
+        hue.Freeze();
+        HueSlider.Background = hue;
+
+        var kelvin = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
+        const int steps = 8;
+        for (int i = 0; i <= steps; i++)
+        {
+            int k = FixedColor.MinKelvin + (FixedColor.MaxKelvin - FixedColor.MinKelvin) * i / steps;
+            var (r, g, b) = FixedColor.KelvinToRgb(k);
+            kelvin.GradientStops.Add(new GradientStop(Color.FromRgb(r, g, b), (double)i / steps));
+        }
+        kelvin.Freeze();
+        KelvinSlider.Background = kelvin;
+    }
+
+    /// <summary>Réglages de la couleur fixe (page Écran, liste, accueil), depuis la configuration.</summary>
+    internal void SyncFixedColor()
+    {
+        var color = _app.FixedColor;
+        string detail = AppController.FixedColorDetail(color);
+        _fixedItem.Update(color, detail);
+        if (_homeFixedSwatch is not null)
+            _homeFixedSwatch.Fill = SwatchBrush(color);
+        if (_homeFixedSegment is not null)
+            _homeFixedSegment.ToolTip = detail;
+
+        var wasUpdating = _updatingUi;
+        _updatingUi = true;
+        CheckSegment(FixedModeSegments, FixedColor.FormatMode(color.Mode));
+        FixedColorCard.Visibility = color.Mode == FixedColorMode.Color ? Visibility.Visible : Visibility.Collapsed;
+        FixedWhiteCard.Visibility = color.Mode == FixedColorMode.White ? Visibility.Visible : Visibility.Collapsed;
+        FixedBrightnessCard.Visibility = color.Mode == FixedColorMode.Off ? Visibility.Collapsed : Visibility.Visible;
+
+        if (!FixedHexBox.IsKeyboardFocused)
+        {
+            FixedHexBox.Text = color.Hex;
+            FixedHexBox.Tag = null;
+        }
+        foreach (var swatch in FixedSwatches.Children.OfType<RadioButton>())
+            swatch.IsChecked = string.Equals((string)swatch.Tag, color.Hex, StringComparison.OrdinalIgnoreCase);
+        if (!_hueSlidersDriving)
+        {
+            var (hue, saturation) = FixedColor.ToHueSaturation(color.R, color.G, color.B);
+            if (saturation > 0)
+                HueSlider.Value = hue;   // gris ou blanc : la teinte reste où elle était
+            SaturationSlider.Value = saturation * 100;
+        }
+        var (pr, pg, pb) = FixedColor.FromHueSaturation(HueSlider.Value, 1);
+        var saturationTrack = new LinearGradientBrush(Colors.White, Color.FromRgb(pr, pg, pb), new Point(0, 0.5), new Point(1, 0.5));
+        saturationTrack.Freeze();
+        SaturationSlider.Background = saturationTrack;
+
+        KelvinSlider.Value = color.Kelvin;
+        KelvinText.Text = Loc.T("Display.KelvinValue", color.Kelvin);
+        FixedBrightnessSlider.Value = color.Brightness;
+        FixedBrightnessText.Text = Loc.T("Display.PercentValue", color.Brightness);
+        _updatingUi = wasUpdating;
+    }
+
+    private void FixedModeSegment_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_updatingUi || sender is not RadioButton { Tag: string tag })
+            return;
+        _app.SetFixedColorMode(FixedColor.ParseMode(tag));
+    }
+
+    private void FixedSwatch_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_updatingUi || sender is not RadioButton { Tag: string hex } || !FixedColor.TryParseHex(hex, out byte r, out byte g, out byte b))
+            return;
+        _app.SetFixedColorRgb(r, g, b);
+    }
+
+    private void HueSaturationSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_updatingUi)
+            return;
+        var (r, g, b) = FixedColor.FromHueSaturation(HueSlider.Value, SaturationSlider.Value / 100);
+        _hueSlidersDriving = true;
+        try
+        {
+            _app.SetFixedColorRgb(r, g, b);
+        }
+        finally
+        {
+            _hueSlidersDriving = false;
+        }
+    }
+
+    private void KelvinSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_updatingUi)
+            return;
+        _app.SetFixedColorKelvin((int)Math.Round(e.NewValue));
+    }
+
+    private void FixedBrightnessSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_updatingUi)
+            return;
+        _app.SetFixedColorBrightness((int)Math.Round(e.NewValue));
+    }
+
+    private void FixedHexBox_LostFocus(object sender, RoutedEventArgs e) => ApplyFixedHex();
+
+    private void FixedHexBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            ApplyFixedHex();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            FixedHexBox.Text = _app.FixedColor.Hex;
+            FixedHexBox.Tag = null;
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>Code saisi : appliqué s'il est valide (« #FF7A1A » ou « FF7A1A »), sinon le champ passe en erreur.</summary>
+    private void ApplyFixedHex()
+    {
+        if (!FixedColor.TryParseHex(FixedHexBox.Text, out byte r, out byte g, out byte b))
+        {
+            FixedHexBox.Tag = "error";
+            return;
+        }
+        FixedHexBox.Tag = null;
+        FixedHexBox.Text = FixedColor.ToHex(r, g, b);
+        if (FixedHexBox.Text != _app.FixedColor.Hex)
+            _app.SetFixedColorRgb(r, g, b);
     }
 
     private void FullscreenSwitch_Changed(object sender, RoutedEventArgs e)
@@ -1100,8 +1376,13 @@ public partial class MainWindow : Window
             EngineStatus.Active => ("SuccessBrush", Loc.T("Status.SyncActive"),
                 color is not null ? Loc.T("Status.Color", $"#{color.R:X2}{color.G:X2}{color.B:X2}", Math.Round(color.Brightness))
                                   : Loc.T("Status.Waiting")),
+            EngineStatus.Fixed => ("SuccessBrush", Loc.T("Status.FixedOn"), FixedStatusDetail()),
+            EngineStatus.FixedOff => ("NeutralBrush", Loc.T("Status.FixedOff"),
+                Loc.T(_app.Config.FullscreenSingleScreen ? "Status.FixedOffDetail" : "Status.FixedOffDetailAlways")),
             EngineStatus.Paused => ("NeutralBrush", Loc.T("Status.Paused"), Loc.T("Status.PausedDetail")),
-            EngineStatus.Idle => ("NeutralBrush", Loc.T("Status.Idle"), Loc.T("Status.IdleDetail")),
+            // Couleur fixe : rien n'est capturé, seuls le clavier et la souris comptent
+            EngineStatus.Idle => ("NeutralBrush", Loc.T("Status.Idle"),
+                Loc.T(_app.UsesFixedColor && _app.Focus is null ? "Status.IdleFixedDetail" : "Status.IdleDetail")),
             EngineStatus.CaptureError => ("DangerBrush", Loc.T("Status.CaptureError"), Loc.T("Status.Retrying")),
             EngineStatus.NoMonitor => ("WarningBrush", Loc.T("Status.NoMonitor"), Loc.T("Status.NoMonitorDetail")),
             _ => ("WarningBrush", Loc.T("Status.Starting"), " ")
@@ -1122,7 +1403,7 @@ public partial class MainWindow : Window
         SidebarSwatchHost.ToolTip = $"{title} — {monitorName}";
 
         // Orbe : couleur en direct quand actif, éteint sinon
-        bool live = status == EngineStatus.Active && color is not null;
+        bool live = status is EngineStatus.Active or EngineStatus.Fixed && color is not null;
         var display = live ? Color.FromRgb(color!.R, color.G, color.B) : _idleColor;
         _liveBrush.Color = display;
         if (live && _glowBrush.GradientStops[0].Color != display)
@@ -1134,6 +1415,15 @@ public partial class MainWindow : Window
         HeroTintStop.Color = live ? Color.FromArgb(0x38, display.R, display.G, display.B) : Colors.Transparent;
     }
 
+    /// <summary>Couleur fixe affichée : « #FF7A1A · luminosité 80 % » ou « Blanc 2700 K · luminosité 80 % ».</summary>
+    private string FixedStatusDetail()
+    {
+        var fixedColor = _app.FixedColor;
+        return fixedColor.Mode == FixedColorMode.White
+            ? Loc.T("Status.White", fixedColor.Kelvin, fixedColor.Brightness)
+            : Loc.T("Status.Color", fixedColor.Hex, fixedColor.Brightness);
+    }
+
     private void UpdateSummaryTiles()
     {
         TileDeviceText.Text = string.IsNullOrEmpty(_app.Config.DeviceIp)
@@ -1141,7 +1431,9 @@ public partial class MainWindow : Window
             : string.IsNullOrEmpty(_app.Config.DeviceModel)
             ? _app.Config.DeviceIp
             : $"{_app.Config.DeviceModel} · {_app.Config.DeviceIp}";
-        TileDisplayText.Text = _app.Monitors.Count == 0 ? Loc.T("Status.NoMonitor") : _app.MonitorsLabel(followFocus: false);
+        TileDisplayText.Text = _app.Monitors.Count == 0 && !_app.UsesFixedColor
+            ? Loc.T("Status.NoMonitor")
+            : _app.MonitorsLabel(followFocus: false);
         string fps = _app.Config.CaptureFpsAuto ? Loc.T("Display.Auto") : Loc.T("Home.Fps", _app.Config.CaptureFps);
         TileCaptureText.Text = _app.Config.SmoothTransitions ? Loc.T("Home.WithSmoothing", fps) : fps;
     }

@@ -6,8 +6,9 @@ namespace GoveeScreenV2.UI;
 
 /// <summary>État reflété par le menu de la zone de notification, relu à chaque ouverture.</summary>
 /// <param name="UpdateVersion">Version téléchargée et prête à installer, sinon null.</param>
+/// <param name="FixedColor">La couleur fixe remplace les écrans.</param>
 public record TrayState(string Status, bool IsPaused, int BrightnessLevel,
-    IReadOnlyList<MonitorInfo> Monitors, IReadOnlyList<MonitorInfo> SelectedMonitors, string? UpdateVersion);
+    IReadOnlyList<MonitorInfo> Monitors, IReadOnlyList<MonitorInfo> SelectedMonitors, bool FixedColor, string? UpdateVersion);
 
 /// <summary>
 /// Icône de la zone de notification : clic gauche = ouvrir la fenêtre,
@@ -163,7 +164,7 @@ public sealed class TrayIcon : IDisposable
     private static readonly int TaskbarCreatedMessage = RegisterWindowMessage("TaskbarCreated");
 
     // Identifiants des commandes du menu
-    private const int CmdOpen = 1, CmdPause = 2, CmdExit = 3, CmdUpdate = 4, CmdBrightness = 100, CmdMonitor = 200;
+    private const int CmdOpen = 1, CmdPause = 2, CmdExit = 3, CmdUpdate = 4, CmdFixedColor = 5, CmdBrightness = 100, CmdMonitor = 200;
 
     // ===== État =====
 
@@ -178,8 +179,10 @@ public sealed class TrayIcon : IDisposable
     public event Action? OpenRequested;
     public event Action? PauseToggled;
     public event Action<int>? BrightnessSelected;
-    /// <summary>Écran coché ou décoché (le dernier écran choisi reste coché).</summary>
+    /// <summary>Écran coché ou décoché (décocher le dernier passe à la couleur fixe).</summary>
     public event Action<MonitorInfo>? MonitorToggled;
+    /// <summary>Couleur fixe cochée ou décochée (exclusive avec les écrans).</summary>
+    public event Action? FixedColorToggled;
     public event Action? ExitRequested;
     public event Action? UpdateRequested;
     public event Action? NotificationClicked;
@@ -331,10 +334,13 @@ public sealed class TrayIcon : IDisposable
             AppendMenu(menu, MF_POPUP, brightness, Loc.T("Home.Intensity"));
 
             IntPtr monitors = CreatePopupMenu();
+            AppendMenu(monitors, MF_STRING | (state.FixedColor ? MF_CHECKED : 0), CmdFixedColor, Loc.T("Display.FixedColor"));
+            if (state.Monitors.Count > 0)
+                AppendMenu(monitors, MF_SEPARATOR, IntPtr.Zero, null);
             for (int i = 0; i < state.Monitors.Count; i++)
                 AppendMenu(monitors, MF_STRING | (state.SelectedMonitors.Contains(state.Monitors[i]) ? MF_CHECKED : 0),
                     CmdMonitor + i, state.Monitors[i].FriendlyName);
-            AppendMenu(menu, MF_POPUP | (state.Monitors.Count == 0 ? MF_GRAYED : 0), monitors, Loc.T("Nav.Display"));
+            AppendMenu(menu, MF_POPUP, monitors, Loc.T("Nav.Display"));
 
             AppendMenu(menu, MF_SEPARATOR, IntPtr.Zero, null);
             if (state.UpdateVersion is not null)
@@ -373,6 +379,9 @@ public sealed class TrayIcon : IDisposable
                 break;
             case CmdUpdate:
                 UpdateRequested?.Invoke();
+                break;
+            case CmdFixedColor:
+                FixedColorToggled?.Invoke();
                 break;
             case > CmdBrightness and <= CmdBrightness + 4:
                 BrightnessSelected?.Invoke(command - CmdBrightness);

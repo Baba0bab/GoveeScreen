@@ -36,8 +36,16 @@ public sealed class AppController : IDisposable
     public SyncEngine Engine { get; }
     public AppUpdater Updater { get; }
     public List<MonitorInfo> Monitors { get; private set; } = new();
-    /// <summary>Écrans dont la couleur est combinée, dans l'ordre de <see cref="Monitors"/> ; jamais vide s'il y a un écran.</summary>
+    /// <summary>
+    /// Écrans dont la couleur est combinée, dans l'ordre de <see cref="Monitors"/> ; vide avec la
+    /// couleur fixe (exclusifs), jamais vide sinon s'il y a un écran.
+    /// </summary>
     public IReadOnlyList<MonitorInfo> SelectedMonitors { get; private set; } = Array.Empty<MonitorInfo>();
+
+    /// <summary>La couleur fixe remplace les écrans.</summary>
+    public bool UsesFixedColor => Config.FixedColorSelected;
+
+    public FixedColor FixedColor => FixedColor.FromConfig(Config);
 
     /// <summary>Application en plein écran que la lampe suit seule, null si elle suit les écrans choisis.</summary>
     public FullscreenFocusInfo? Focus { get; private set; }
@@ -72,6 +80,7 @@ public sealed class AppController : IDisposable
         _tray.PauseToggled += TogglePause;
         _tray.BrightnessSelected += SetBrightnessLevel;
         _tray.MonitorToggled += ToggleMonitor;
+        _tray.FixedColorToggled += () => SetFixedColorSelected(!UsesFixedColor);
         _tray.ExitRequested += Exit;
         _tray.UpdateRequested += RestartToUpdate;
         _tray.NotificationClicked += ShowWindow;
@@ -88,6 +97,12 @@ public sealed class AppController : IDisposable
                 _ = Updater.CheckAndDownloadAsync();
         };
 
+        _fixedColorSave.Tick += (_, _) =>
+        {
+            _fixedColorSave.Stop();
+            Config.Save();
+        };
+
         _session = new SessionWatcher();
         _session.Locked += OnSessionLocked;
         _session.Unlocked += OnSessionUnlocked;
@@ -102,8 +117,7 @@ public sealed class AppController : IDisposable
 
     public void Start()
     {
-        Govee.TurnOn();
-        Engine.Start();
+        Engine.Start();   // allume la lampe, ou l'éteint (couleur fixe « éteinte »)
         if (Updater.IsInstalled)
             _appUpdateTimer.Start();
     }
@@ -138,6 +152,11 @@ public sealed class AppController : IDisposable
             Application.Current.MainWindow = null;
         _window = null;
         _windowVisible = false;
+        if (_fixedColorSave.IsEnabled)
+        {
+            _fixedColorSave.Stop();
+            Config.Save();
+        }
         bool toTray = _closingToTray || Config.CloseToTray;
         _closingToTray = false;
         if (_exiting)
@@ -161,7 +180,7 @@ public sealed class AppController : IDisposable
     public void SetWindowVisible(bool visible)
     {
         _windowVisible = visible;
-        if (visible && Status == EngineStatus.Active && !Engine.IsPaused && _pendingColor is { } update)
+        if (visible && Status is EngineStatus.Active or EngineStatus.Fixed && !Engine.IsPaused && _pendingColor is { } update)
         {
             LastColor = update;
             SetStatus(Status);
@@ -254,15 +273,15 @@ public sealed class AppController : IDisposable
 
     private void ApplyPause(bool paused)
     {
+        // La reprise rallume la lampe depuis le moteur : la couleur fixe « éteinte » la laisse éteinte
         Engine.SetPaused(paused);
         if (paused)
             Govee.TurnOff();
-        else
-            Govee.TurnOn();
         _window?.SyncPauseState();
 
         // Écran statique : le moteur n'enverra rien tant que l'image ne change pas,
         // on repasse donc directement en "actif" avec la dernière couleur connue
+        // (couleur fixe : le moteur annonce aussitôt son état)
         SetStatus(paused ? EngineStatus.Paused : EngineStatus.Active);
     }
 
@@ -303,6 +322,9 @@ public sealed class AppController : IDisposable
     {
         if (!_lockPaused || !Config.LampOnLockScreen)
             return;
+        // Couleur fixe « éteinte » : la lampe ne s'allume que pour un plein écran
+        if (on && UsesFixedColor && FixedColor.Mode == FixedColorMode.Off)
+            return;
         if (on)
             Govee.TurnOn();
         else
@@ -314,51 +336,133 @@ public sealed class AppController : IDisposable
     public void LoadMonitors()
     {
         Monitors = MonitorService.GetMonitors();
-        var wanted = Config.MonitorDeviceNames
-                     ?? (Config.MonitorDeviceName is { } single ? new List<string> { single } : new List<string>());
-        var selected = Monitors.Where(m => wanted.Contains(m.DeviceName, StringComparer.OrdinalIgnoreCase)).ToList();
+        if (Config.FixedColorSelected)
+        {
+            ApplySource(Array.Empty<MonitorInfo>(), fixedColor: true, save: false);
+            return;
+        }
+        var selected = RememberedMonitors().ToList();
         if (selected.Count == 0 && Monitors.Count > 0)
             selected.Add(Monitors[0]);
-        ApplyMonitors(selected, save: false);
+        ApplySource(selected, fixedColor: false, save: false);
     }
 
-    /// <summary>Ajoute ou retire un écran ; false si c'était le dernier choisi (il en faut au moins un).</summary>
-    public bool SetMonitorSelected(MonitorInfo monitor, bool selected)
+    /// <summary>Écrans choisis enregistrés (gardés pendant la couleur fixe), parmi ceux branchés.</summary>
+    private IReadOnlyList<MonitorInfo> RememberedMonitors()
     {
-        var current = SelectedMonitors.ToList();
-        if (selected == current.Contains(monitor))
-            return true;
-        if (!selected && current.Count == 1)
-            return false;
-        if (selected)
-            current.Add(monitor);
-        else
-            current.Remove(monitor);
-        ApplyMonitors(Monitors.Where(current.Contains).ToList(), save: true);
-        return true;
+        var wanted = Config.MonitorDeviceNames
+                     ?? (Config.MonitorDeviceName is { } single ? new List<string> { single } : new List<string>());
+        return Monitors.Where(m => wanted.Contains(m.DeviceName, StringComparer.OrdinalIgnoreCase)).ToList();
+    }
+
+    /// <summary>Ajoute ou retire un écran ; retirer le dernier passe à la couleur fixe.</summary>
+    public void SetMonitorSelected(MonitorInfo monitor, bool selected)
+    {
+        var result = SourceSelection.SetScreen(Monitors, SelectedMonitors, monitor, selected);
+        if (ReferenceEquals(result, SelectedMonitors))
+            return;
+        ApplySource(result, fixedColor: result.Count == 0, save: true);
     }
 
     public void ToggleMonitor(MonitorInfo monitor) => SetMonitorSelected(monitor, !SelectedMonitors.Contains(monitor));
 
-    private void ApplyMonitors(IReadOnlyList<MonitorInfo> selected, bool save)
+    /// <summary>
+    /// Coche la couleur fixe (les écrans sont décochés) ou la décoche (retour aux écrans choisis
+    /// avant elle) ; false si aucun écran n'est branché pour la remplacer.
+    /// </summary>
+    public bool SetFixedColorSelected(bool selected)
     {
-        SelectedMonitors = selected;
-        Engine.SetMonitors(Monitors, selected);
-        if (save && selected.Count > 0)
+        if (selected == UsesFixedColor)
+            return true;
+        var result = SourceSelection.SetFixed(Monitors, SelectedMonitors, RememberedMonitors(), selected);
+        if (result is null)
         {
-            Config.MonitorDeviceNames = selected.Select(m => m.DeviceName).ToList();
-            Config.MonitorDeviceName = selected[0].DeviceName;   // lu par les versions sans multi-écran
+            _window?.SyncMonitors();
+            return false;
+        }
+        ApplySource(result, fixedColor: selected, save: true);
+        return true;
+    }
+
+    private void ApplySource(IReadOnlyList<MonitorInfo> selected, bool fixedColor, bool save)
+    {
+        var previous = SelectedMonitors;
+        SelectedMonitors = selected;
+        Config.FixedColorSelected = fixedColor;
+        Engine.SetMonitors(Monitors, selected, fixedColor ? FixedColor : null);
+        if (save)
+        {
+            // Couleur fixe : les écrans d'avant restent enregistrés (on y revient en la décochant),
+            // même s'ils n'avaient jamais été enregistrés (choix par défaut)
+            var remembered = selected.Count > 0 ? selected : previous;
+            if (remembered.Count > 0)
+            {
+                Config.MonitorDeviceNames = remembered.Select(m => m.DeviceName).ToList();
+                Config.MonitorDeviceName = remembered[0].DeviceName;   // lu par les versions sans multi-écran
+            }
             Config.Save();
         }
         _window?.SyncMonitors();
         SetStatus(Status);   // le nom des écrans fait partie de l'état affiché
     }
 
+    // ===== Couleur fixe =====
+
+    public void SetFixedColorMode(FixedColorMode mode)
+    {
+        Config.FixedColorMode = FixedColor.FormatMode(mode);
+        ApplyFixedColor();
+    }
+
+    public void SetFixedColorRgb(byte r, byte g, byte b)
+    {
+        Config.FixedColor = FixedColor.ToHex(r, g, b);
+        ApplyFixedColor();
+    }
+
+    public void SetFixedColorKelvin(int kelvin)
+    {
+        Config.FixedColorKelvin = Math.Clamp(kelvin, FixedColor.MinKelvin, FixedColor.MaxKelvin);
+        ApplyFixedColor();
+    }
+
+    public void SetFixedColorBrightness(int percent)
+    {
+        Config.FixedColorBrightness = Math.Clamp(percent, 1, 100);
+        ApplyFixedColor();
+    }
+
+    /// <summary>
+    /// Réglage appliqué tout de suite à la lampe ; enregistré un peu plus tard, une seule fois
+    /// pour tout un glissement de curseur.
+    /// </summary>
+    private void ApplyFixedColor()
+    {
+        if (UsesFixedColor)
+            Engine.SetFixedColor(FixedColor);
+        _fixedColorSave.Stop();
+        _fixedColorSave.Start();
+        _window?.SyncFixedColor();
+        SetStatus(Status);
+    }
+
+    private readonly DispatcherTimer _fixedColorSave = new() { Interval = TimeSpan.FromMilliseconds(600) };
+
+    /// <summary>Description courte de la couleur fixe : « Éteinte », « #FF7A1A · 80 % », « Blanc 2700 K · 80 % ».</summary>
+    public static string FixedColorDetail(FixedColor color) => color.Mode switch
+    {
+        FixedColorMode.Color => Loc.T("Display.FixedDetailColor", color.Hex, color.Brightness),
+        FixedColorMode.White => Loc.T("Display.FixedDetailWhite", color.Kelvin, color.Brightness),
+        _ => Loc.T("Display.FixedOff")
+    };
+
     /// <summary>Noms des écrans suivis : celui de l'application en plein écran, sinon les écrans choisis.</summary>
     public string MonitorsLabel(bool followFocus = true)
     {
         if (followFocus && Focus is { } focus)
             return focus.Monitor.Name;
+        if (UsesFixedColor)
+            return Loc.T("Display.FixedColor");
         if (SelectedMonitors.Count == 0)
             return Loc.T("Status.NoMonitorSelected");
         if (SelectedMonitors.Count == 1)
@@ -389,6 +493,7 @@ public sealed class AppController : IDisposable
     {
         Config.Save();
         Engine.Fullscreen = BuildFullscreenPolicy(Config);
+        SetStatus(Status);   // couleur fixe éteinte : le détail dépend de l'option
     }
 
     public void SetFullscreenSingleScreen(bool enabled)
@@ -507,8 +612,8 @@ public sealed class AppController : IDisposable
         Config.DeviceModel = model ?? (changed ? null : Config.DeviceModel);
         Govee.DeviceIp = ip;
         Config.Save();
-        if (changed && !Engine.IsPaused && !Engine.IsIdle)
-            Govee.TurnOn();
+        if (changed)
+            Engine.RefreshLamp();   // la nouvelle lampe reçoit l'état actuel (allumée ou non, couleur)
         return changed;
     }
 
@@ -516,24 +621,31 @@ public sealed class AppController : IDisposable
 
     private void OnEngineUpdated(EngineUpdate update)
     {
-        if (update.Status == EngineStatus.Active)
+        bool lit = update.Status is EngineStatus.Active or EngineStatus.Fixed;
+        if (lit)
         {
             _pendingColor = update;
             // Pas de fenêtre visible : rien à redessiner. Seul un changement d'état passe
             // (info-bulle et menu de l'icône) ; la couleur sera affichée au retour.
-            if (!_windowVisible && Status == EngineStatus.Active)
+            if (!_windowVisible && Status == update.Status)
                 return;
 
-            // Limite le rafraîchissement UI à ~15 Hz pour ne pas charger le Dispatcher
+            // Limite le rafraîchissement UI à ~15 Hz pour ne pas charger le Dispatcher. Un
+            // changement d'état passe toujours ; une couleur écartée est affichée un peu plus
+            // tard (fin d'un lissage, couleur fixe qui ne bougera plus)
             var now = DateTime.UtcNow;
-            if ((now - _lastUiUpdate).TotalMilliseconds < 66)
+            if (Status == update.Status && (now - _lastUiUpdate).TotalMilliseconds < 66)
+            {
+                if (Interlocked.Exchange(ref _flushScheduled, 1) == 0)
+                    _dispatcher.BeginInvoke(FlushPendingColor);
                 return;
+            }
             _lastUiUpdate = now;
         }
 
         _dispatcher.BeginInvoke(() =>
         {
-            if (update.Status == EngineStatus.Active)
+            if (lit)
             {
                 if (Engine.IsPaused)
                     return; // frame traitée juste avant la pause
@@ -541,6 +653,21 @@ public sealed class AppController : IDisposable
             }
             SetStatus(update.Status);
         });
+    }
+
+    private int _flushScheduled;
+
+    /// <summary>Dernière couleur écartée par la limite de rafraîchissement, affichée après elle.</summary>
+    private async void FlushPendingColor()
+    {
+        await Task.Delay(70);
+        _flushScheduled = 0;
+        if (_pendingColor is { } latest && latest.Status == Status && !Engine.IsPaused && latest != LastColor)
+        {
+            _lastUiUpdate = DateTime.UtcNow;
+            LastColor = latest;
+            SetStatus(Status);
+        }
     }
 
     private void SetStatus(EngineStatus status)
@@ -557,10 +684,12 @@ public sealed class AppController : IDisposable
         EngineStatus.Idle => "Status.Idle",
         EngineStatus.CaptureError => "Status.CaptureError",
         EngineStatus.NoMonitor => "Status.NoMonitor",
+        EngineStatus.Fixed => "Status.FixedOn",
+        EngineStatus.FixedOff => "Status.FixedOff",
         _ => "Status.Starting"
     });
 
     private TrayState GetTrayState() =>
         new(StatusTitle(Status), Engine.IsPaused, Engine.BrightnessLevel, Monitors, SelectedMonitors,
-            Updater.State == AppUpdateState.Ready ? Updater.AvailableVersion : null);
+            UsesFixedColor, Updater.State == AppUpdateState.Ready ? Updater.AvailableVersion : null);
 }

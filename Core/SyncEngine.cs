@@ -1,6 +1,7 @@
 namespace GoveeScreenV2.Core;
 
-public enum EngineStatus { Starting, Active, Paused, CaptureError, NoMonitor, Idle }
+/// <summary>Fixed : la lampe montre la couleur fixe ; FixedOff : la couleur fixe est « éteinte ».</summary>
+public enum EngineStatus { Starting, Active, Paused, CaptureError, NoMonitor, Idle, Fixed, FixedOff }
 
 public record EngineUpdate(EngineStatus Status, byte R, byte G, byte B, double Brightness);
 
@@ -26,6 +27,10 @@ public sealed record FullscreenFocusInfo(MonitorInfo Monitor, string AppName);
 /// (règle de priorité s'il y en a plusieurs), puis on revient aux écrans choisis.
 /// Option : écran figé (couleur constante, aucune saisie) pendant <see cref="StaticScreenTimeout"/>
 /// → lampe éteinte, rallumée au premier changement d'image ou à la première saisie.
+/// Couleur fixe (aucun écran choisi) : rien n'est capturé, la lampe garde une couleur, un blanc
+/// ou reste éteinte ; seule la détection du plein écran tourne (option plein écran, tous les
+/// écrans surveillés). À la sortie d'un plein écran, la lampe garde sa couleur quelques secondes
+/// avant de revenir à la couleur fixe (Alt+Tab rapide, écran de chargement).
 /// </summary>
 public sealed class SyncEngine : IDisposable
 {
@@ -38,6 +43,9 @@ public sealed class SyncEngine : IDisposable
     private const int FallbackAfterMs = 2000;          // bascule en capture fenêtre après 2 s sans image exploitable
     private const int RetryAfterErrorMs = 1000;        // nouvel essai de capture d'un écran en erreur
     private const int FlushAfterMs = 40;               // image figée depuis 40 ms : on lit sa dernière miniature
+    private const int FullscreenExitHoldMs = 3000;     // couleur fixe : délai de retour après un plein écran
+    private const int FixedRepeatMs = 2000;            // couleur fixe renvoyée après un changement (paquet UDP perdu)...
+    private const int FixedRepeatCount = 2;            // ...deux fois, sans empêcher de piloter la lampe depuis l'app Govee
 
     /// <summary>Un écran capturé : session, miniature et mesure de sa dernière image.</summary>
     private sealed class CapturedScreen
@@ -71,8 +79,18 @@ public sealed class SyncEngine : IDisposable
 
     private IReadOnlyList<MonitorInfo> _allMonitors = Array.Empty<MonitorInfo>();
     private IReadOnlyList<MonitorInfo> _selectedMonitors = Array.Empty<MonitorInfo>();
+    private FixedColor? _fixedColor;                   // couleur fixe utilisée quand aucun écran n'est choisi
     private readonly object _monitorLock = new();
     private bool _monitorsChanged;
+    private bool _fixedChanged;                        // couleur fixe modifiée par l'utilisateur
+
+    private bool _fixedActive;                         // la lampe suit la couleur fixe (aucun écran capturé)
+    private FixedColor? _shownFixed;                   // couleur fixe envoyée en dernier
+    private long _fixedHoldUntil;                      // sortie de plein écran : couleur gardée jusque-là (0 = non)
+    private long _lastFixedSend;
+    private int _fixedRepeats;                         // renvois restants de la couleur fixe
+    private bool _lampOn = true;                       // dernier allumage / extinction envoyé par le moteur
+    private volatile bool _powerPending = true;        // démarrage, reprise, autre lampe : renvoyer l'état d'allumage
 
     private volatile FullscreenPolicy _fullscreen = FullscreenPolicy.Disabled;
     private readonly AppClassifier _classifier = new();
@@ -91,6 +109,7 @@ public sealed class SyncEngine : IDisposable
     private double _emaR, _emaG, _emaB, _emaBrightness;
     private long _lastEmaTimestamp;
     private bool _emaInitialized;
+    private bool _emaRestart;                          // prochain pas de lissage = une image (couleur fixe)
     private bool _forceSend;                           // réveil après écran figé : renvoyer couleur et luminosité
 
     private readonly StaticScreenDetector _staticScreen = new();
@@ -158,15 +177,37 @@ public sealed class SyncEngine : IDisposable
     }
 
     /// <param name="all">Tous les écrans (un plein écran sur un écran non choisi peut compter).</param>
-    /// <param name="selected">Écrans dont la couleur est combinée.</param>
-    public void SetMonitors(IReadOnlyList<MonitorInfo> all, IReadOnlyList<MonitorInfo> selected)
+    /// <param name="selected">Écrans dont la couleur est combinée ; vide avec <paramref name="fixedColor"/> = couleur fixe.</param>
+    /// <param name="fixedColor">Couleur fixe, quand elle remplace les écrans (sinon null).</param>
+    public void SetMonitors(IReadOnlyList<MonitorInfo> all, IReadOnlyList<MonitorInfo> selected, FixedColor? fixedColor = null)
     {
         lock (_monitorLock)
         {
             _allMonitors = all.ToArray();
             _selectedMonitors = selected.ToArray();
+            _fixedColor = selected.Count == 0 ? fixedColor : null;
             _monitorsChanged = true;
         }
+        _wake.Set();
+    }
+
+    /// <summary>Nouvelle couleur fixe (curseurs, palette), appliquée tout de suite si elle est utilisée.</summary>
+    public void SetFixedColor(FixedColor fixedColor)
+    {
+        lock (_monitorLock)
+        {
+            if (_fixedColor is null || _fixedColor == fixedColor)
+                return;
+            _fixedColor = fixedColor;
+            _fixedChanged = true;
+        }
+        _wake.Set();
+    }
+
+    /// <summary>Renvoie l'allumage et la couleur (autre lampe choisie) au prochain passage de la boucle.</summary>
+    public void RefreshLamp()
+    {
+        _powerPending = true;
         _wake.Set();
     }
 
@@ -214,44 +255,71 @@ public sealed class SyncEngine : IDisposable
                 _settling = false;
                 handles = null;
                 SetFocus(null, null);
+                _fixedActive = false;
+                _fixedHoldUntil = 0;
+                _lampOn = false;       // AppController a éteint la lampe
                 _wake.WaitOne();
-                ResetStaticScreen();   // la reprise rallume la lampe (AppController)
+                ResetStaticScreen();
+                _powerPending = true;  // la reprise rallume la lampe, sauf couleur fixe « éteinte »
                 continue;
             }
 
             IReadOnlyList<MonitorInfo> all, selected;
-            bool changed;
+            FixedColor? fixedColor;
+            bool changed, fixedChanged;
             lock (_monitorLock)
             {
                 all = _allMonitors;
                 selected = _selectedMonitors;
+                fixedColor = _fixedColor;
                 changed = _monitorsChanged;
+                fixedChanged = _fixedChanged;
                 _monitorsChanged = false;
+                _fixedChanged = false;
             }
 
-            if (selected.Count == 0)
+            if (selected.Count == 0 && fixedColor is null)
             {
                 CloseAll(screens);
                 handles = null;
                 SetFocus(null, null);
+                LeaveFixed();
+                if (_powerPending)
+                    SetLamp(true);
                 Updated?.Invoke(new EngineUpdate(EngineStatus.NoMonitor, 0, 0, 0, 0));
                 _wake.WaitOne(); // SetMonitors réveille la boucle
                 continue;
             }
 
-            // Écrans à capturer, plein écran, bascule capture écran ↔ capture fenêtre
+            // Écrans à capturer, plein écran, bascule capture écran ↔ capture fenêtre. Couleur
+            // fixe : pas d'écran choisi, l'état du bureau ne sert qu'à l'option plein écran.
             bool structureChanged = false;
-            if (changed || screens.Count == 0 || Pacing.IsDue(lastCheck, FullscreenCheckIntervalMs))
+            if (changed || (screens.Count == 0 && !_fixedActive) || Pacing.IsDue(lastCheck, FullscreenCheckIntervalMs))
             {
                 lastCheck = Pacing.Now;
-                var desktop = MonitorService.GetDesktopState();
-                _desktop = desktop;
+                var desktop = selected.Count > 0 || _fullscreen.Enabled ? MonitorService.GetDesktopState() : null;
+                if (desktop is not null)
+                    _desktop = desktop;
                 var targets = ChooseScreens(desktop, all, selected);
                 structureChanged = Reconcile(screens, targets);
                 recombine |= structureChanged;
-                foreach (var screen in screens)
-                    UpdateFallback(screen, desktop);
+                if (desktop is not null)
+                    foreach (var screen in screens)
+                        UpdateFallback(screen, desktop);
             }
+
+            // Couleur fixe : aucun écran à capturer tant qu'aucune application en plein écran n'est suivie
+            if (screens.Count == 0 && fixedColor is { } fixedSource)
+            {
+                if (_devices.Count > 0)
+                    CloseAll(screens);   // rend les devices D3D (VRAM)
+                handles = null;
+                _wake.WaitOne(RunFixed(fixedSource, changed || fixedChanged));
+                continue;
+            }
+            LeaveFixed();
+            if (_powerPending)
+                SetLamp(!_idle);
 
             // (Re)création des sessions : écran choisi, bascule plein écran, après une erreur
             foreach (var screen in screens)
@@ -389,12 +457,12 @@ public sealed class SyncEngine : IDisposable
 
     /// <summary>
     /// Écrans à capturer : les écrans choisis, ou seulement celui de l'application en plein
-    /// écran retenue (option plein écran).
+    /// écran retenue (option plein écran). Aucun avec la couleur fixe hors plein écran.
     /// </summary>
-    private List<MonitorInfo> ChooseScreens(DesktopState desktop, IReadOnlyList<MonitorInfo> all, IReadOnlyList<MonitorInfo> selected)
+    private List<MonitorInfo> ChooseScreens(DesktopState? desktop, IReadOnlyList<MonitorInfo> all, IReadOnlyList<MonitorInfo> selected)
     {
         var policy = _fullscreen;
-        if (!policy.Enabled)
+        if (!policy.Enabled || desktop is null)
         {
             _lastActive.Clear();
             SetFocus(null, null);
@@ -404,7 +472,8 @@ public sealed class SyncEngine : IDisposable
         // Application active : on note quand chaque fenêtre plein écran passe au premier plan
         long now = ++_activityClock;
         var candidates = new List<FullscreenCandidate>();
-        var watched = policy.AnyScreen ? all : selected;
+        // Couleur fixe : aucun écran choisi, tous sont surveillés
+        var watched = policy.AnyScreen || selected.Count == 0 ? all : selected;
         var stillFullscreen = new HashSet<IntPtr>();
         foreach (var monitor in watched)
         {
@@ -423,12 +492,15 @@ public sealed class SyncEngine : IDisposable
         foreach (var window in _lastActive.Keys.Where(w => !stillFullscreen.Contains(w)).ToList())
             _lastActive.Remove(window);
 
-        if (FullscreenFocus.Choose(candidates, policy) is not { } chosen)
+        if (FullscreenFocus.Choose(candidates, policy) is not { } chosen ||
+            all.FirstOrDefault(m => m.DeviceName == chosen.DeviceName) is not { } focused)
         {
+            // Fin du plein écran avec la couleur fixe : la lampe garde sa couleur un instant
+            if (_focus is not null && selected.Count == 0)
+                _fixedHoldUntil = Pacing.Now + Pacing.FromMs(FullscreenExitHoldMs);
             SetFocus(null, null);
             return selected.ToList();
         }
-        var focused = all.FirstOrDefault(m => m.DeviceName == chosen.DeviceName) ?? selected[0];
         SetFocus(focused, chosen.Window);
         return new List<MonitorInfo> { focused };
     }
@@ -468,8 +540,10 @@ public sealed class SyncEngine : IDisposable
         }
 
         // Démarrage, reprise ou nouvel écran après qu'aucun ne donnait d'image : la lampe part
-        // directement de l'image actuelle ; sinon (écran ajouté, plein écran) la transition est lissée
-        if (!screens.Any(s => s.HasStats))
+        // directement de l'image actuelle ; sinon (écran ajouté, plein écran) la transition est lissée.
+        // Couleur fixe : sa propre transition (RunFixed) ; d'une couleur fixe allumée vers un
+        // plein écran, le lissage part de cette couleur.
+        if (targets.Count > 0 && !screens.Any(s => s.HasStats) && !ShowsFixedRgb)
             _emaInitialized = false;
 
         foreach (var monitor in targets)
@@ -598,6 +672,145 @@ public sealed class SyncEngine : IDisposable
     }
 
     /// <summary>
+    /// Allume ou éteint la lampe quand son état change, ou quand un renvoi est demandé
+    /// (démarrage, reprise, autre lampe). Rallumée, elle repart directement de la couleur visée.
+    /// </summary>
+    private void SetLamp(bool on, bool force = false)
+    {
+        if (on == _lampOn && !force && !_powerPending)
+            return;
+        _powerPending = false;
+        _lampOn = on;
+        if (on)
+        {
+            _govee.TurnOn();
+            _emaInitialized = false;
+            _forceSend = true;
+            _settling = _target is not null;   // écran figé : la dernière couleur repart sans attendre d'image
+        }
+        else
+        {
+            _govee.TurnOff();
+        }
+    }
+
+    // ===== Couleur fixe =====
+
+    /// <summary>Lampe allumée sur la couleur fixe RVB (ou sur un plein écran qu'elle garde) : le lissage part de là.</summary>
+    private bool ShowsFixedRgb =>
+        _fixedActive && _lampOn && (_fixedHoldUntil != 0 || _shownFixed is { Mode: FixedColorMode.Color });
+
+    /// <summary>
+    /// Couleur fixe (aucun écran capturé) : lampe éteinte, couleur ou blanc, avec sa luminosité.
+    /// À la sortie d'un plein écran, la lampe garde d'abord sa couleur (<see cref="FullscreenExitHoldMs"/>).
+    /// Chaque changement est renvoyé <see cref="FixedRepeatCount"/> fois (UDP sans accusé de réception).
+    /// </summary>
+    /// <param name="userChanged">Réglage modifié par l'utilisateur : appliqué sans attendre.</param>
+    /// <returns>Attente avant le prochain passage, en millisecondes.</returns>
+    private int RunFixed(FixedColor color, bool userChanged)
+    {
+        if (!_fixedActive)
+        {
+            _fixedActive = true;
+            _shownFixed = null;
+            _target = null;          // plus d'image à rejoindre
+            ResetStaticScreen();     // inactivité comptée à partir de maintenant
+        }
+        if (userChanged)
+            _fixedHoldUntil = 0;
+        if (_fixedHoldUntil != 0)
+        {
+            double left = -Pacing.ElapsedMs(_fixedHoldUntil);
+            if (left > 0)
+                return (int)Math.Clamp(Math.Ceiling(left), 1, FullscreenCheckIntervalMs);
+            _fixedHoldUntil = 0;
+        }
+
+        bool changed = color != _shownFixed;
+        if (changed)
+            _fixedRepeats = FixedRepeatCount;
+        bool repeat = !changed && _fixedRepeats > 0 && Pacing.IsDue(_lastFixedSend, FixedRepeatMs);
+        if (repeat)
+            _fixedRepeats--;
+        int nextRepeat = _fixedRepeats > 0 ? FixedRepeatMs : Timeout.Infinite;
+
+        if (color.Mode == FixedColorMode.Off)
+        {
+            _settling = false;
+            if (changed || repeat || _powerPending)
+            {
+                SetLamp(false, force: true);
+                _lastFixedSend = Pacing.Now;
+            }
+            if (changed)
+                Updated?.Invoke(new EngineUpdate(EngineStatus.FixedOff, 0, 0, 0, 0));
+            _shownFixed = color;
+            // Rien à surveiller sans l'option plein écran : la boucle dort jusqu'au prochain réglage
+            return _fullscreen.Enabled ? FullscreenCheckIntervalMs : nextRepeat;
+        }
+
+        // Couleur ou blanc : extinction quand ni le clavier ni la souris ne servent (option écran figé)
+        if (!CheckStaticScreen(null))
+        {
+            _settling = false;
+            _shownFixed = null;   // au réveil, tout est renvoyé
+            return FullscreenCheckIntervalMs;
+        }
+        SetLamp(true);
+        if (changed || repeat)
+            _forceSend = true;
+
+        if (color.Mode == FixedColorMode.White)
+        {
+            _settling = false;
+            if (_forceSend)
+            {
+                var (r, g, b) = color.DisplayColor;
+                _govee.SetWhite(color.Kelvin, r, g, b);
+                _govee.SetBrightness(color.Brightness);
+                _lastSentColor = (r, g, b);
+                _lastSentBrightness = color.Brightness;
+                _lastSend = _lastFixedSend = Pacing.Now;
+                _forceSend = false;
+                _emaInitialized = false;   // pas de lissage depuis un blanc
+                Updated?.Invoke(new EngineUpdate(EngineStatus.Fixed, r, g, b, color.Brightness));
+            }
+            _shownFixed = color;
+            return FullscreenCheckIntervalMs;   // saisies (inactivité), renvois, plein écran
+        }
+
+        // Couleur : même lissage que pour l'écran (depuis l'écran, le plein écran ou la couleur précédente)
+        if (_shownFixed is { Mode: FixedColorMode.White })
+            _emaInitialized = false;
+        if (changed)
+            _emaRestart = true;   // nouvelle cible : transition complète, même après un long repos
+        if (_forceSend)
+            _lastFixedSend = Pacing.Now;
+        SendSmoothed(color.R, color.G, color.B, color.Brightness, EngineStatus.Fixed);
+        _shownFixed = color;
+        return _settling ? MinSendIntervalMs : FullscreenCheckIntervalMs;
+    }
+
+    /// <summary>Retour aux écrans (choisis, ou application en plein écran) après la couleur fixe.</summary>
+    private void LeaveFixed()
+    {
+        if (!_fixedActive)
+            return;
+        bool smooth = ShowsFixedRgb;
+        _fixedActive = false;
+        _fixedHoldUntil = 0;
+        _shownFixed = null;
+        _settling = false;
+        ResetStaticScreen();
+        SetLamp(true);           // éteinte (couleur « éteinte », inactivité) : rallumée sur l'image
+        if (smooth)
+            _emaRestart = true;  // de la couleur fixe vers la première image, quel que soit le délai de capture
+        else
+            _emaInitialized = false;
+        _forceSend = true;       // après un blanc, la couleur doit repartir même identique
+    }
+
+    /// <summary>
     /// Écran figé : éteint la lampe une fois le délai écoulé, la rallume au premier changement.
     /// Faux tant que la lampe est éteinte (la couleur n'est alors pas envoyée).
     /// </summary>
@@ -611,17 +824,16 @@ public sealed class SyncEngine : IDisposable
         {
             case StaticScreenTransition.WentIdle:
                 _idle = true;
-                _govee.TurnOff();
+                SetLamp(false);
                 Updated?.Invoke(new EngineUpdate(EngineStatus.Idle, 0, 0, 0, 0));
                 break;
             case StaticScreenTransition.WokeUp:
                 _idle = false;
-                _govee.TurnOn();
-                _emaInitialized = false;   // repartir directement de l'image actuelle
-                _forceSend = true;
+                SetLamp(true);   // repart directement de l'image actuelle
                 // Réveil par une saisie sans changement d'image (curseur non capturé) : aucune frame
                 // n'arrivera, on repasse donc en "actif" avec la dernière couleur envoyée
-                if (color is null && _lastSentBrightness >= 0)
+                // (couleur fixe : RunFixed la renvoie aussitôt)
+                if (color is null && _lastSentBrightness >= 0 && !_fixedActive)
                     Updated?.Invoke(new EngineUpdate(EngineStatus.Active, _lastSentColor.r, _lastSentColor.g,
                         _lastSentColor.b, _lastSentBrightness));
                 break;
@@ -629,11 +841,7 @@ public sealed class SyncEngine : IDisposable
         return !_staticScreen.IsIdle;
     }
 
-    /// <summary>
-    /// Envoie la couleur (lissée) à la lampe. Le lissage n'avance qu'à chaque appel : tant que la
-    /// lampe n'a pas rejoint la couleur de l'image (<see cref="_settling"/>), la boucle rappelle
-    /// cette méthode avec la dernière couleur même si l'image ne change plus.
-    /// </summary>
+    /// <summary>Couleur de l'image, à la luminosité de l'image multipliée par l'intensité choisie.</summary>
     private void ProcessColor(FrameColor color)
     {
         _target = color;
@@ -645,10 +853,17 @@ public sealed class SyncEngine : IDisposable
         };
         if (BrightnessLevel == 4)
             brightness = 100;
-        brightness = Math.Clamp(brightness, 0, 100);
-        double targetBrightness = brightness;
+        SendSmoothed(color.R, color.G, color.B, Math.Clamp(brightness, 0, 100), EngineStatus.Active);
+    }
 
-        double r = color.R, g = color.G, b = color.B;
+    /// <summary>
+    /// Envoie la couleur (lissée) à la lampe. Le lissage n'avance qu'à chaque appel : tant que la
+    /// lampe n'a pas rejoint la couleur visée (<see cref="_settling"/>), la boucle rappelle
+    /// cette méthode avec la même cible même si l'image ne change plus.
+    /// </summary>
+    private void SendSmoothed(double targetR, double targetG, double targetB, double targetBrightness, EngineStatus status)
+    {
+        double r = targetR, g = targetG, b = targetB, brightness = targetBrightness;
         if (SmoothTransitions)
         {
             if (!_emaInitialized)
@@ -658,8 +873,10 @@ public sealed class SyncEngine : IDisposable
             }
             else
             {
-                // Alpha corrigé du temps réellement écoulé : lissage identique quelle que soit la cadence
-                double dt = Math.Clamp(Pacing.ElapsedMs(_lastEmaTimestamp), 1, 500);
+                // Alpha corrigé du temps réellement écoulé : lissage identique quelle que soit la cadence.
+                // Transition vers ou depuis la couleur fixe : on repart d'un pas d'une image (le lissage
+                // était au repos, l'écart de temps ferait toute la transition d'un coup).
+                double dt = _emaRestart ? MinSendIntervalMs : Math.Clamp(Pacing.ElapsedMs(_lastEmaTimestamp), 1, 500);
                 double alpha = 1 - Math.Pow(1 - SmoothingAlpha, dt / 33.0);
                 _emaR += alpha * (r - _emaR);
                 _emaG += alpha * (g - _emaG);
@@ -667,6 +884,7 @@ public sealed class SyncEngine : IDisposable
                 _emaBrightness += alpha * (brightness - _emaBrightness);
             }
             _lastEmaTimestamp = Pacing.Now;
+            _emaRestart = false;
             (r, g, b, brightness) = (_emaR, _emaG, _emaB, _emaBrightness);
         }
 
@@ -685,7 +903,7 @@ public sealed class SyncEngine : IDisposable
         bool sent = wanted && Pacing.IsDue(_lastSend, MinSendIntervalMs);
         // Fini quand le lissage a rejoint la cible et que rien ne reste à envoyer (envoi limité à 30/s)
         bool smoothed = !SmoothTransitions ||
-            (Math.Abs(_emaR - color.R) < 0.5 && Math.Abs(_emaG - color.G) < 0.5 && Math.Abs(_emaB - color.B) < 0.5 &&
+            (Math.Abs(_emaR - targetR) < 0.5 && Math.Abs(_emaG - targetG) < 0.5 && Math.Abs(_emaB - targetB) < 0.5 &&
              Math.Abs(_emaBrightness - targetBrightness) < 0.5);
         _settling = !smoothed || (wanted && !sent);
         if (sent)
@@ -703,7 +921,7 @@ public sealed class SyncEngine : IDisposable
             }
             _lastSend = Pacing.Now;
 
-            Updated?.Invoke(new EngineUpdate(EngineStatus.Active, final.Item1, final.Item2, final.Item3, brightness));
+            Updated?.Invoke(new EngineUpdate(status, final.Item1, final.Item2, final.Item3, brightness));
         }
     }
 

@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="clr-namespace:GoveeScreenV2.UI"
+        xmlns:core="clr-namespace:GoveeScreenV2.Core"
         Title="GoveeScreen"
         Width="920" Height="640" MinWidth="580" MinHeight="480"
         Background="{StaticResource BaseBrush}"
@@ -286,11 +287,31 @@
                                     VerticalAlignment="Bottom" Margin="0,0,0,8"
                                     ToolTip="{ui:Tr Display.RefreshTooltip}" Click="RefreshMonitors_Click"/>
                         </Grid>
-                        <!-- Plusieurs écrans : un clic ajoute ou retire un écran (il en reste toujours un) -->
+                        <!-- Couleur fixe puis les écrans : un clic ajoute ou retire un écran ; la couleur
+                             fixe et les écrans s'excluent, retirer le dernier écran choisit la couleur fixe -->
                         <ListBox x:Name="MonitorsList" Style="{StaticResource CardList}" SelectionMode="Multiple"
                                  SelectionChanged="MonitorsList_SelectionChanged">
-                            <ListBox.ItemTemplate>
-                                <DataTemplate>
+                            <ListBox.Resources>
+                                <DataTemplate DataType="{x:Type ui:FixedColorItem}">
+                                    <StackPanel>
+                                        <Grid Width="24" Height="24" HorizontalAlignment="Left" Margin="0,0,0,12">
+                                            <Ellipse x:Name="Swatch" Fill="{Binding Swatch}" Stroke="#40FFFFFF" StrokeThickness="1"/>
+                                            <TextBlock x:Name="OffGlyph" Style="{StaticResource Icon}" Text="&#xE7E8;" FontSize="12"
+                                                       HorizontalAlignment="Center" Visibility="Collapsed"
+                                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                                        </Grid>
+                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" Margin="0,2,0,0"
+                                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding IsOff}" Value="True">
+                                            <Setter TargetName="Swatch" Property="Fill" Value="{StaticResource InsetBrush}"/>
+                                            <Setter TargetName="OffGlyph" Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                                <DataTemplate DataType="{x:Type core:MonitorInfo}">
                                     <StackPanel>
                                         <TextBlock Style="{StaticResource Icon}" Text="&#xE7F4;" FontSize="24"
                                                    HorizontalAlignment="Left" Margin="0,0,0,12"/>
@@ -309,16 +330,99 @@
                                         </DataTrigger>
                                     </DataTemplate.Triggers>
                                 </DataTemplate>
-                            </ListBox.ItemTemplate>
+                            </ListBox.Resources>
                         </ListBox>
                         <TextBlock x:Name="MonitorsHint" Text="{ui:Tr Display.SourceHint}" Style="{StaticResource Caption}"
                                    Margin="2,0,0,0"/>
-                        <Border x:Name="NoMonitorPlaceholder" Style="{StaticResource Card}" Visibility="Collapsed">
+                        <Border x:Name="NoMonitorPlaceholder" Style="{StaticResource Card}" Margin="0,8,0,0" Visibility="Collapsed">
                             <TextBlock Style="{StaticResource Caption}" FontSize="13"
                                        Text="{ui:Tr Display.None}"/>
                         </Border>
 
-                        <!-- Plein écran : visible à partir de deux écrans branchés -->
+                        <!-- Couleur fixe : réglages visibles quand elle remplace les écrans -->
+                        <StackPanel x:Name="FixedColorSection">
+                            <TextBlock Text="{ui:Tr Display.FixedColor}" Style="{StaticResource SectionHeader}" Margin="2,16,0,8"/>
+                            <ui:SettingCard Icon="&#xE790;" Header="{ui:Tr Display.FixedLamp}"
+                                            Description="{ui:Tr Display.FixedLampDesc}">
+                                <Border Style="{StaticResource SegmentedHost}">
+                                    <StackPanel x:Name="FixedModeSegments" Orientation="Horizontal">
+                                        <RadioButton Style="{StaticResource Segment}" GroupName="FixedMode" Tag="off"
+                                                     Content="{ui:Tr Display.FixedOff}" Checked="FixedModeSegment_Checked"/>
+                                        <RadioButton Style="{StaticResource Segment}" GroupName="FixedMode" Tag="color"
+                                                     Content="{ui:Tr Display.FixedModeColor}" Checked="FixedModeSegment_Checked"/>
+                                        <RadioButton Style="{StaticResource Segment}" GroupName="FixedMode" Tag="white"
+                                                     Content="{ui:Tr Display.FixedModeWhite}" Checked="FixedModeSegment_Checked"/>
+                                    </StackPanel>
+                                </Border>
+                            </ui:SettingCard>
+
+                            <!-- Couleur : pastilles prêtes, teinte et saturation, code #RRGGBB -->
+                            <Border x:Name="FixedColorCard" Style="{StaticResource Card}" Margin="38,0,0,4">
+                                <StackPanel>
+                                    <Grid>
+                                        <StackPanel Margin="0,0,130,0">
+                                            <TextBlock Text="{ui:Tr Display.FixedModeColor}" FontSize="14"/>
+                                            <TextBlock Text="{ui:Tr Display.FixedColorDesc}" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
+                                        </StackPanel>
+                                        <TextBox x:Name="FixedHexBox" Width="110" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                 MaxLength="7" ToolTip="{ui:Tr Display.FixedHex}"
+                                                 AutomationProperties.Name="{ui:Tr Display.FixedHex}"
+                                                 LostFocus="FixedHexBox_LostFocus" KeyDown="FixedHexBox_KeyDown"/>
+                                    </Grid>
+                                    <WrapPanel x:Name="FixedSwatches" Margin="-5,12,0,4"/>
+                                    <Grid Margin="0,4,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" MinWidth="96"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Text="{ui:Tr Display.Hue}" VerticalAlignment="Center" Margin="0,0,16,0"
+                                                   Foreground="{StaticResource TextSecondaryBrush}" FontSize="13"/>
+                                        <Slider x:Name="HueSlider" Grid.Column="1" Style="{StaticResource GradientSlider}"
+                                                Minimum="0" Maximum="360" SmallChange="1" LargeChange="15"
+                                                AutomationProperties.Name="{ui:Tr Display.Hue}"
+                                                ValueChanged="HueSaturationSlider_ValueChanged"/>
+                                        <TextBlock Grid.Row="1" Text="{ui:Tr Display.Saturation}" VerticalAlignment="Center" Margin="0,8,16,0"
+                                                   Foreground="{StaticResource TextSecondaryBrush}" FontSize="13"/>
+                                        <Slider x:Name="SaturationSlider" Grid.Row="1" Grid.Column="1" Margin="0,8,0,0"
+                                                Style="{StaticResource GradientSlider}"
+                                                Minimum="0" Maximum="100" SmallChange="1" LargeChange="10"
+                                                AutomationProperties.Name="{ui:Tr Display.Saturation}"
+                                                ValueChanged="HueSaturationSlider_ValueChanged"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Blanc : du chaud au froid -->
+                            <ui:SettingCard x:Name="FixedWhiteCard" Header="{ui:Tr Display.FixedTemperature}" Margin="38,0,0,4"
+                                            Description="{ui:Tr Display.FixedTemperatureDesc}">
+                                <StackPanel Orientation="Horizontal">
+                                    <Slider x:Name="KelvinSlider" Style="{StaticResource GradientSlider}" Width="200"
+                                            Minimum="2200" Maximum="6500" SmallChange="100" LargeChange="500"
+                                            TickFrequency="100" IsSnapToTickEnabled="True"
+                                            AutomationProperties.Name="{ui:Tr Display.FixedTemperature}"
+                                            ValueChanged="KelvinSlider_ValueChanged"/>
+                                    <TextBlock x:Name="KelvinText" MinWidth="72" TextAlignment="Right" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </ui:SettingCard>
+
+                            <ui:SettingCard x:Name="FixedBrightnessCard" Header="{ui:Tr Display.FixedBrightness}" Margin="38,0,0,4"
+                                            Description="{ui:Tr Display.FixedBrightnessDesc}">
+                                <StackPanel Orientation="Horizontal">
+                                    <Slider x:Name="FixedBrightnessSlider" Style="{StaticResource ValueSlider}" Width="200"
+                                            Minimum="1" Maximum="100" SmallChange="1" LargeChange="10"
+                                            TickFrequency="1" IsSnapToTickEnabled="True"
+                                            AutomationProperties.Name="{ui:Tr Display.FixedBrightness}"
+                                            ValueChanged="FixedBrightnessSlider_ValueChanged"/>
+                                    <TextBlock x:Name="FixedBrightnessText" MinWidth="72" TextAlignment="Right" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </ui:SettingCard>
+                        </StackPanel>
+
+                        <!-- Plein écran : à partir de deux écrans, ou avec la couleur fixe -->
                         <StackPanel x:Name="FullscreenSection">
                             <TextBlock Text="{ui:Tr Display.Fullscreen}" Style="{StaticResource SectionHeader}" Margin="2,16,0,8"/>
                             <ui:SettingCard Icon="&#xE740;" Header="{ui:Tr Display.FullscreenSingle}"
@@ -326,63 +430,65 @@
                                 <CheckBox x:Name="FullscreenSwitch" Style="{StaticResource Switch}"
                                           Checked="FullscreenSwitch_Changed" Unchecked="FullscreenSwitch_Changed"/>
                             </ui:SettingCard>
-                            <ui:SettingCard Header="{ui:Tr Display.FullscreenScope}" Margin="38,0,0,4"
-                                            IsEnabled="{Binding IsChecked, ElementName=FullscreenSwitch}"
-                                            Description="{ui:Tr Display.FullscreenScopeDesc}">
-                                <Border Style="{StaticResource SegmentedHost}">
-                                    <StackPanel x:Name="FullscreenScopeSegments" Orientation="Horizontal">
-                                        <RadioButton Style="{StaticResource Segment}" GroupName="FullscreenScope" Tag="selected"
-                                                     Content="{ui:Tr Display.FullscreenScopeSelected}" Checked="FullscreenScope_Checked"/>
-                                        <RadioButton Style="{StaticResource Segment}" GroupName="FullscreenScope" Tag="any"
-                                                     Content="{ui:Tr Display.FullscreenScopeAny}" Checked="FullscreenScope_Checked"/>
-                                    </StackPanel>
-                                </Border>
-                            </ui:SettingCard>
-                            <ui:SettingCard Header="{ui:Tr Display.FullscreenPriority}" Margin="38,0,0,4"
-                                            IsEnabled="{Binding IsChecked, ElementName=FullscreenSwitch}"
-                                            Description="{ui:Tr Display.FullscreenPriorityDesc}">
-                                <!-- Liste plutôt que segments : libellés longs selon la langue -->
-                                <ComboBox x:Name="FullscreenPriorityCombo" Width="230"
-                                          SelectionChanged="FullscreenPriorityCombo_SelectionChanged">
-                                    <ComboBoxItem Tag="active" Content="{ui:Tr Display.PriorityActive}"/>
-                                    <ComboBoxItem Tag="type" Content="{ui:Tr Display.PriorityType}"/>
-                                    <ComboBoxItem Tag="screen" Content="{ui:Tr Display.PriorityScreen}"/>
-                                </ComboBox>
-                            </ui:SettingCard>
-
-                            <!-- Priorité par type : ordre des types, et types forcés par application -->
-                            <StackPanel x:Name="TypePriorityPanel" Margin="38,0,0,0"
-                                        IsEnabled="{Binding IsChecked, ElementName=FullscreenSwitch}">
-                                <ui:SettingCard Header="{ui:Tr Display.TypeOrder}" Description="{ui:Tr Display.TypeOrderDesc}">
-                                    <ComboBox x:Name="TypeOrderCombo" Width="230" SelectionChanged="TypeOrderCombo_SelectionChanged"/>
+                            <!-- Réglages qui n'ont de sens qu'à partir de deux écrans -->
+                            <StackPanel x:Name="FullscreenMultiOptions">
+                                <ui:SettingCard x:Name="FullscreenScopeCard" Header="{ui:Tr Display.FullscreenScope}" Margin="38,0,0,4"
+                                                Description="{ui:Tr Display.FullscreenScopeDesc}">
+                                    <Border Style="{StaticResource SegmentedHost}">
+                                        <StackPanel x:Name="FullscreenScopeSegments" Orientation="Horizontal">
+                                            <RadioButton Style="{StaticResource Segment}" GroupName="FullscreenScope" Tag="selected"
+                                                         Content="{ui:Tr Display.FullscreenScopeSelected}" Checked="FullscreenScope_Checked"/>
+                                            <RadioButton Style="{StaticResource Segment}" GroupName="FullscreenScope" Tag="any"
+                                                         Content="{ui:Tr Display.FullscreenScopeAny}" Checked="FullscreenScope_Checked"/>
+                                        </StackPanel>
+                                    </Border>
                                 </ui:SettingCard>
-                                <Border x:Name="AppCategoriesCard" Style="{StaticResource Card}" Margin="0,0,0,4">
+                                <ui:SettingCard Header="{ui:Tr Display.FullscreenPriority}" Margin="38,0,0,4"
+                                                IsEnabled="{Binding IsChecked, ElementName=FullscreenSwitch}"
+                                                Description="{ui:Tr Display.FullscreenPriorityDesc}">
+                                    <!-- Liste plutôt que segments : libellés longs selon la langue -->
+                                    <ComboBox x:Name="FullscreenPriorityCombo" Width="230"
+                                              SelectionChanged="FullscreenPriorityCombo_SelectionChanged">
+                                        <ComboBoxItem Tag="active" Content="{ui:Tr Display.PriorityActive}"/>
+                                        <ComboBoxItem Tag="type" Content="{ui:Tr Display.PriorityType}"/>
+                                        <ComboBoxItem Tag="screen" Content="{ui:Tr Display.PriorityScreen}"/>
+                                    </ComboBox>
+                                </ui:SettingCard>
+
+                                <!-- Priorité par type : ordre des types, et types forcés par application -->
+                                <StackPanel x:Name="TypePriorityPanel" Margin="38,0,0,0"
+                                            IsEnabled="{Binding IsChecked, ElementName=FullscreenSwitch}">
+                                    <ui:SettingCard Header="{ui:Tr Display.TypeOrder}" Description="{ui:Tr Display.TypeOrderDesc}">
+                                        <ComboBox x:Name="TypeOrderCombo" Width="230" SelectionChanged="TypeOrderCombo_SelectionChanged"/>
+                                    </ui:SettingCard>
+                                    <Border x:Name="AppCategoriesCard" Style="{StaticResource Card}" Margin="0,0,0,4">
+                                        <StackPanel>
+                                            <TextBlock Text="{ui:Tr Display.AppTypes}" FontSize="14"/>
+                                            <TextBlock Text="{ui:Tr Display.AppTypesDesc}" Style="{StaticResource Caption}" Margin="0,2,0,12"/>
+                                            <StackPanel x:Name="AppCategoryRows"/>
+                                            <WrapPanel Margin="0,4,0,-8">
+                                                <ComboBox x:Name="RunningAppsCombo" Width="240" Margin="0,0,8,8"
+                                                          DropDownOpened="RunningAppsCombo_DropDownOpened"
+                                                          SelectionChanged="RunningAppsCombo_SelectionChanged"/>
+                                                <Button x:Name="AddAppButton" Tag="&#xE710;" Content="{ui:Tr Display.AppAdd}" Margin="0,0,8,8"
+                                                        IsEnabled="False" Click="AddApp_Click"/>
+                                                <Button Tag="&#xE8E5;" Content="{ui:Tr Display.AppBrowse}" Margin="0,0,8,8"
+                                                        Click="BrowseApp_Click"/>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+
+                                <!-- Priorité par ordre des écrans -->
+                                <Border x:Name="ScreenOrderCard" Style="{StaticResource Card}" Margin="38,0,0,4"
+                                        IsEnabled="{Binding IsChecked, ElementName=FullscreenSwitch}">
                                     <StackPanel>
-                                        <TextBlock Text="{ui:Tr Display.AppTypes}" FontSize="14"/>
-                                        <TextBlock Text="{ui:Tr Display.AppTypesDesc}" Style="{StaticResource Caption}" Margin="0,2,0,12"/>
-                                        <StackPanel x:Name="AppCategoryRows"/>
-                                        <WrapPanel Margin="0,4,0,-8">
-                                            <ComboBox x:Name="RunningAppsCombo" Width="240" Margin="0,0,8,8"
-                                                      DropDownOpened="RunningAppsCombo_DropDownOpened"
-                                                      SelectionChanged="RunningAppsCombo_SelectionChanged"/>
-                                            <Button x:Name="AddAppButton" Tag="&#xE710;" Content="{ui:Tr Display.AppAdd}" Margin="0,0,8,8"
-                                                    IsEnabled="False" Click="AddApp_Click"/>
-                                            <Button Tag="&#xE8E5;" Content="{ui:Tr Display.AppBrowse}" Margin="0,0,8,8"
-                                                    Click="BrowseApp_Click"/>
-                                        </WrapPanel>
+                                        <TextBlock Text="{ui:Tr Display.ScreenOrder}" FontSize="14"/>
+                                        <TextBlock Text="{ui:Tr Display.ScreenOrderDesc}" Style="{StaticResource Caption}" Margin="0,2,0,12"/>
+                                        <StackPanel x:Name="ScreenOrderRows"/>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
-
-                            <!-- Priorité par ordre des écrans -->
-                            <Border x:Name="ScreenOrderCard" Style="{StaticResource Card}" Margin="38,0,0,4"
-                                    IsEnabled="{Binding IsChecked, ElementName=FullscreenSwitch}">
-                                <StackPanel>
-                                    <TextBlock Text="{ui:Tr Display.ScreenOrder}" FontSize="14"/>
-                                    <TextBlock Text="{ui:Tr Display.ScreenOrderDesc}" Style="{StaticResource Caption}" Margin="0,2,0,12"/>
-                                    <StackPanel x:Name="ScreenOrderRows"/>
-                                </StackPanel>
-                            </Border>
                         </StackPanel>
 
                         <TextBlock Text="{ui:Tr Display.Capture}" Style="{StaticResource SectionHeader}" Margin="2,16,0,8"/>

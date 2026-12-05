@@ -11,6 +11,18 @@ public class AppConfig
     public string? MonitorDeviceName { get; set; }   // premier écran choisi (versions sans multi-écran)
     /// <summary>Écrans dont la couleur est combinée ; null = config d'avant le multi-écran (MonitorDeviceName).</summary>
     public List<string>? MonitorDeviceNames { get; set; }
+    /// <summary>
+    /// Couleur fixe à la place des écrans (exclusifs). MonitorDeviceNames garde alors les écrans
+    /// choisis avant elle : on y revient en la décochant, et les versions sans couleur fixe les reprennent.
+    /// </summary>
+    public bool FixedColorSelected { get; set; }
+    /// <summary>Couleur fixe : "off" (lampe éteinte), "color" (FixedColor) ou "white" (FixedColorKelvin).</summary>
+    public string FixedColorMode { get; set; } = "off";
+    /// <summary>Couleur fixe en "#RRGGBB".</summary>
+    public string FixedColor { get; set; } = Core.FixedColor.DefaultHex;
+    public int FixedColorKelvin { get; set; } = Core.FixedColor.DefaultKelvin;
+    /// <summary>Luminosité de la couleur fixe (1–100 %).</summary>
+    public int FixedColorBrightness { get; set; } = Core.FixedColor.DefaultBrightness;
     /// <summary>Plein écran : la lampe ne suit que l'écran de l'application en plein écran.</summary>
     public bool FullscreenSingleScreen { get; set; }
     /// <summary>Plein écran sur un écran non choisi pris en compte aussi.</summary>

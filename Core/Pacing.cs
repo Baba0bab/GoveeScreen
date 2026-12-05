@@ -22,6 +22,9 @@ internal static class Pacing
 
     public static double ElapsedMs(long since) => Stopwatch.GetElapsedTime(since).TotalMilliseconds;
 
+    /// <summary>Durée en millisecondes convertie en unités de l'horloge (à ajouter à <see cref="Now"/>).</summary>
+    public static long FromMs(double ms) => (long)(ms * Stopwatch.Frequency / 1000.0);
+
     /// <summary>Vrai si au moins <paramref name="intervalMs"/> (à la marge près) se sont écoulées.</summary>
     public static bool IsDue(long since, double intervalMs) => ElapsedMs(since) >= intervalMs * Tolerance;
 

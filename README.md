@@ -36,6 +36,7 @@ GoveeScreen reads the color of your screen and sends it to a Govee light over yo
 - **Lamp discovery**: finds the Govee lights on your network (multicast) and tests the connection.
 - **Several displays**: the lamp follows one display or the combined colors of several (each counts the same), with the monitors' real model names.
 - **Full screen first**: optionally, when a game or a video is in full screen, the lamp follows only its display; with several full-screen apps, the one used last wins, or the app type (game, video, other) or a display order you choose.
+- **Fixed color**: instead of the screen, the lamp can keep a color of your choice (ready-made, custom or a white from warm to cool, with its own brightness) or stay off. Combined with *full screen first*, the lamp lights up only for games and videos in full screen, then goes back to the fixed color.
 - **Intensity**: 50 %, 100 %, 200 % or *Max* brightness multiplier.
 - **Session lock**: optionally pause and turn the lamp off when you lock Windows, and turn it back on as soon as the lock screen lights up.
 - **Idle screen**: optionally turn the lamp off when the picture has not changed and nobody has touched the keyboard or mouse for a while (10 minutes by default); it turns back on at the next change.
@@ -124,6 +125,7 @@ Releases are published by GitHub Actions when a version tag is pushed, see [docs
 │  ├─ ScreenCapturer.cs   GPU capture (Windows.Graphics.Capture + Direct3D 11), shader downscale
 │  ├─ FrameAnalyzer.cs    black bars, average color, Rec. 709 brightness
 │  ├─ SyncEngine.cs       capture → analysis → send loop (max 30 messages/s, only on change)
+│  ├─ FixedColor.cs       fixed color (color, white or off) and display / fixed color selection
 │  ├─ StaticScreenDetector.cs  still screen + no input → lamp off until the next change
 │  ├─ GoveeClient.cs      Govee LAN protocol (UDP 4003 commands, 4001 / 4002 discovery)
 │  ├─ MonitorService.cs   DXGI enumeration and monitor model names

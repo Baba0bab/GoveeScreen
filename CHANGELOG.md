@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- *Display → Lamp source → Fixed color*: an entry next to the displays that gives the lamp a color of your choice instead of the screen, or keeps it off. Choose a ready-made color, your own (hue and saturation sliders, or a `#RRGGBB` code) or a white from warm to cool (the lamp's white LEDs, 2200 to 6500 K), with its own brightness. The fixed color replaces the displays: ticking it unticks them, ticking a display goes back to the screen, and unticking the last display selects it. It can also be picked from the home page and the tray menu (*Display*), and its settings can be changed before it is selected.
+- With *Follow only the full-screen app* on, the fixed color makes the lamp light up only for full-screen apps: choose *Off* and the lamp stays off until a game or a video goes full screen on any display, then fades back to the fixed color (or turns off) about 3 s after it leaves full screen.
+- *Settings → Idle screen*: with the fixed color, the lamp turns off when the keyboard and mouse have not been used for the chosen delay.
+
+### Changed
+- With a single display, *Home → Display* (to pick the fixed color) and *Display → Full screen* are now shown too.
+- Nothing is captured while the fixed color is shown.
+
 ## [2.3.0] - 2026-11-30
 
 ### Added

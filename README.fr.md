@@ -36,6 +36,7 @@ GoveeScreen lit la couleur de votre écran et l'envoie à une lampe Govee sur vo
 - **Détection des lampes** : trouve les lampes Govee du réseau (multicast) et teste la connexion.
 - **Plusieurs écrans** : la lampe suit un écran ou les couleurs combinées de plusieurs (chacun compte autant), avec le vrai nom commercial des moniteurs.
 - **Priorité au plein écran** : en option, quand un jeu ou une vidéo est en plein écran, la lampe ne suit que son écran ; avec plusieurs applications en plein écran, celle utilisée en dernier l'emporte, ou le type d'application (jeu, vidéo, autre) ou un ordre des écrans choisi.
+- **Couleur fixe** : à la place de l'écran, la lampe peut garder une couleur choisie (prête, personnalisée ou un blanc du chaud au froid, avec sa propre luminosité) ou rester éteinte. Avec la *priorité au plein écran*, la lampe ne s'allume que pour les jeux et vidéos en plein écran, puis revient à la couleur fixe.
 - **Intensité** : multiplicateur de luminosité 50 %, 100 %, 200 % ou *Max*.
 - **Verrouillage de session** : en option, pause et lampe éteinte au verrouillage de Windows, rallumée dès que l'écran de verrouillage s'allume.
 - **Écran inactif** : en option, lampe éteinte quand l'image ne change plus et que personne n'a touché au clavier ni à la souris depuis un moment (10 minutes par défaut) ; elle se rallume au prochain changement.

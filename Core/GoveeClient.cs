@@ -66,6 +66,23 @@ public sealed class GoveeClient : IDisposable
         }
     });
 
+    /// <summary>
+    /// Blanc à une température donnée : les lampes à LED blanches l'utilisent (plage selon le
+    /// modèle), les autres prennent la couleur approchée fournie.
+    /// </summary>
+    public void SetWhite(int kelvin, byte r, byte g, byte b) => Send(new
+    {
+        msg = new
+        {
+            cmd = "colorwc",
+            data = new
+            {
+                color = new { r, g, b },
+                colorTemInKelvin = kelvin
+            }
+        }
+    });
+
     public void SetBrightness(int percent) => Send(new
     {
         msg = new
