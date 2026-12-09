@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [2.5.0-beta.1] - 2026-12-09
+
 ### Added
 - A new *Rendering* page (`Ctrl+4`; *Settings* moves to `Ctrl+5`) gathers how the screen's colors become the lamp's. Every setting applies to the lamp right away, even on a still image, and *Reset* brings back the original rendering. Its defaults give exactly the rendering of earlier versions.
   - *Brightness*: the intensity is now a slider from 10 % to 400 % (also on the home page), with a *minimum* and a *maximum brightness* for the lamp. *Fixed brightness* replaces *Max*: the lamp stays at the maximum brightness and only the color follows the screen.
@@ -92,7 +94,8 @@ First public release of GoveeScreen 2, a complete rewrite in C# / .NET 10 + WPF 
 - Automatic updates from GitHub Releases: checked at startup and every 12 hours, downloaded in the background (delta packages), installed when the app closes or right away with *Redémarrer et mettre à jour* (settings, side menu or tray menu). Automatic checks, automatic installation and pre-releases can be turned on or off in *Paramètres → Mises à jour*.
 - Settings of the Python version (`~/govee_config.json`) imported on the first launch.
 
-[Unreleased]: https://github.com/Baba0bab/GoveeScreen/compare/v2.4.0...HEAD
+[Unreleased]: https://github.com/Baba0bab/GoveeScreen/compare/v2.5.0-beta.1...HEAD
+[2.5.0-beta.1]: https://github.com/Baba0bab/GoveeScreen/compare/v2.4.0...v2.5.0-beta.1
 [2.4.0]: https://github.com/Baba0bab/GoveeScreen/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/Baba0bab/GoveeScreen/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/Baba0bab/GoveeScreen/compare/v2.1.0...v2.2.0
