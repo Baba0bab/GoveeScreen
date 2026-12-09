@@ -23,12 +23,18 @@ public sealed record RenderSettings
     public const int MinSendThreshold = 1, MaxSendThreshold = 10, DefaultSendThreshold = 2;
     public const int DefaultDominantSensitivity = 50;
 
+    public const int MinFullColorStrength = 10;
+
     /// <summary>
-    /// Couleur pleine : sous cette valeur (sur 255) de la composante la plus forte, la couleur n'est
-    /// portée que progressivement à pleine intensité. Le bruit d'une image presque noire (1/255 de
-    /// rouge) ne devient pas un rouge vif.
+    /// Couleur pleine : seules les couleurs qui ont une teinte sont poussées. Sous cet écart entre
+    /// composantes (sur 255), la couleur est neutre et reste telle quelle : le noir et le gris
+    /// foncé d'une image sombre ne deviennent pas du blanc, le bruit d'une image presque noire
+    /// (1/255 de rouge) pas un rouge vif.
     /// </summary>
-    private const double FullColorRamp = 16;
+    private const double FullColorNeutralChroma = 8;
+
+    /// <summary>À partir de cet écart entre composantes (sur 255), la couleur est poussée entièrement.</summary>
+    private const double FullColorChroma = 48;
 
     public static readonly RenderSettings Default = new();
 
@@ -62,6 +68,9 @@ public sealed record RenderSettings
     /// <summary>Couleur portée à pleine intensité : la luminosité seule rend l'obscurité de l'image.</summary>
     public bool FullColor { get; init; }
 
+    /// <summary>Intensité de la couleur pleine en pourcentage (10–100) : part du chemin vers la pleine intensité.</summary>
+    public int FullColorStrength { get; init; } = 100;
+
     /// <summary>Balance des blancs : gain de chaque composante en pourcentage (0–100).</summary>
     public int WhiteRed { get; init; } = 100;
     public int WhiteGreen { get; init; } = 100;
@@ -90,6 +99,7 @@ public sealed record RenderSettings
             DominantSensitivity = Math.Clamp(DominantSensitivity, 0, 100),
             Saturation = Math.Clamp(Saturation, 0, MaxSaturation),
             Gamma = double.IsFinite(Gamma) ? Math.Round(Math.Clamp(Gamma, MinGamma, MaxGamma), 2) : 1.0,
+            FullColorStrength = Math.Clamp(FullColorStrength, MinFullColorStrength, 100),
             WhiteRed = Math.Clamp(WhiteRed, 0, 100),
             WhiteGreen = Math.Clamp(WhiteGreen, 0, 100),
             WhiteBlue = Math.Clamp(WhiteBlue, 0, 100),
@@ -132,7 +142,7 @@ public sealed record RenderSettings
             b = 255 * Math.Pow(b / 255, Gamma);
         }
         if (FullColor)
-            (r, g, b) = Fill(r, g, b);
+            (r, g, b) = Fill(r, g, b, FullColorStrength / 100.0);
         r *= WhiteRed / 100.0;
         g *= WhiteGreen / 100.0;
         b *= WhiteBlue / 100.0;
@@ -153,13 +163,18 @@ public sealed record RenderSettings
         return (max - (max - r) * scale, max - (max - g) * scale, max - (max - b) * scale);
     }
 
-    /// <summary>Composante la plus forte portée à 255, teinte et saturation gardées (progressif près du noir).</summary>
-    private static (double R, double G, double B) Fill(double r, double g, double b)
+    /// <summary>
+    /// Composante la plus forte portée vers 255 (jusqu'au bout à <paramref name="strength"/> = 1),
+    /// teinte et saturation gardées. Noir, gris et blanc n'ont pas de teinte : ils restent tels quels,
+    /// et une couleur peu marquée n'est poussée qu'en partie.
+    /// </summary>
+    private static (double R, double G, double B) Fill(double r, double g, double b, double strength)
     {
-        double max = Math.Max(r, Math.Max(g, b));
-        if (max <= 0)
+        double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b));
+        double colored = Math.Clamp((max - min - FullColorNeutralChroma) / (FullColorChroma - FullColorNeutralChroma), 0, 1);
+        if (max <= 0 || colored <= 0)
             return (r, g, b);
-        double gain = 1 + (255 / max - 1) * Math.Min(max / FullColorRamp, 1);
+        double gain = 1 + (255 / max - 1) * colored * strength;
         return (r * gain, g * gain, b * gain);
     }
 
@@ -214,6 +229,7 @@ public sealed record RenderSettings
         Saturation = config.ColorSaturation,
         Gamma = config.ColorGamma,
         FullColor = config.ColorFull,
+        FullColorStrength = config.ColorFullStrength,
         WhiteRed = config.WhiteBalanceRed,
         WhiteGreen = config.WhiteBalanceGreen,
         WhiteBlue = config.WhiteBalanceBlue,
@@ -235,6 +251,7 @@ public sealed record RenderSettings
         config.ColorSaturation = Saturation;
         config.ColorGamma = Gamma;
         config.ColorFull = FullColor;
+        config.ColorFullStrength = FullColorStrength;
         config.WhiteBalanceRed = WhiteRed;
         config.WhiteBalanceGreen = WhiteGreen;
         config.WhiteBalanceBlue = WhiteBlue;

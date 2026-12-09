@@ -56,6 +56,8 @@ public class AppConfig
     public int ColorSaturation { get; set; } = 100;
     public double ColorGamma { get; set; } = 1.0;
     public bool ColorFull { get; set; }
+    /// <summary>Intensité de la couleur pleine en % (10–100).</summary>
+    public int ColorFullStrength { get; set; } = 100;
     public int WhiteBalanceRed { get; set; } = 100;
     public int WhiteBalanceGreen { get; set; } = 100;
     public int WhiteBalanceBlue { get; set; } = 100;

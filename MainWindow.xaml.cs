@@ -259,6 +259,8 @@ public partial class MainWindow : Window
             render = render with { Saturation = value };
         else if (sender == GammaSlider)
             render = render with { Gamma = Math.Round(e.NewValue, 2) };
+        else if (sender == FullColorStrengthSlider)
+            render = render with { FullColorStrength = value };
         else if (sender == WhiteRedSlider)
             render = render with { WhiteRed = value };
         else if (sender == WhiteGreenSlider)
@@ -331,6 +333,9 @@ public partial class MainWindow : Window
         GammaSlider.Value = render.Gamma;
         GammaText.Text = Loc.T("Render.GammaValue", render.Gamma);
         FullColorSwitch.IsChecked = render.FullColor;
+        FullColorStrengthSlider.Value = render.FullColorStrength;
+        FullColorStrengthText.Text = Loc.T("Display.PercentValue", render.FullColorStrength);
+        FullColorStrengthCard.IsEnabled = render.FullColor;
         WhiteRedSlider.Value = render.WhiteRed;
         WhiteRedText.Text = Loc.T("Display.PercentValue", render.WhiteRed);
         WhiteGreenSlider.Value = render.WhiteGreen;

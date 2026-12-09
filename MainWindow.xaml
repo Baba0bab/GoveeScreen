@@ -619,6 +619,18 @@
                                       AutomationProperties.Name="{ui:Tr Render.FullColor}"
                                       Checked="RenderSwitch_Changed" Unchecked="RenderSwitch_Changed"/>
                         </ui:SettingCard>
+                        <ui:SettingCard x:Name="FullColorStrengthCard" Header="{ui:Tr Render.FullColorStrength}" Margin="38,0,0,4"
+                                        Description="{ui:Tr Render.FullColorStrengthDesc}">
+                            <StackPanel Orientation="Horizontal">
+                                <Slider x:Name="FullColorStrengthSlider" Style="{StaticResource ValueSlider}" Width="200"
+                                        Minimum="10" Maximum="100" SmallChange="5" LargeChange="25"
+                                        TickFrequency="5" IsSnapToTickEnabled="True"
+                                        AutomationProperties.Name="{ui:Tr Render.FullColorStrength}"
+                                        ValueChanged="RenderSlider_ValueChanged"/>
+                                <TextBlock x:Name="FullColorStrengthText" Style="{StaticResource SliderValue}" MinWidth="72"
+                                           TextAlignment="Right" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </ui:SettingCard>
                         <!-- Balance des blancs : gain de chaque composante, propre à la lampe -->
                         <ui:SettingCard Icon="&#xE9CA;" Header="{ui:Tr Render.WhiteBalance}"
                                         Description="{ui:Tr Render.WhiteBalanceDesc}">

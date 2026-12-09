@@ -138,9 +138,44 @@ public class RenderSettingsTests
         Assert.Equal(255, r, 9);
         Assert.Equal(127.5, g, 9);
         Assert.Equal(0, b, 9);
-        Assert.Equal((0.0, 0.0, 0.0), full.CorrectColor(0, 0, 0));
-        // Presque noir : le bruit de l'image ne devient pas une couleur vive
-        Assert.InRange(full.CorrectColor(2, 1, 0).R, 2, 40);
+        // Une couleur sombre mais bien colorée passe aussi à pleine intensité
+        Assert.Equal(255, full.CorrectColor(60, 10, 10).R, 9);
+    }
+
+    [Theory]
+    [InlineData(0, 0, 0)]        // noir
+    [InlineData(16, 16, 16)]     // image très sombre : devenait du blanc
+    [InlineData(12, 12, 15)]     // noir bleuté d'une vidéo
+    [InlineData(2, 1, 0)]        // bruit d'une image presque noire
+    [InlineData(128, 128, 128)]  // gris
+    [InlineData(250, 250, 250)]  // blanc
+    public void FullColorLeavesBlackGreyAndWhiteAlone(byte r, byte g, byte b)
+    {
+        var full = RenderSettings.Default with { FullColor = true };
+
+        Assert.Equal(((double)r, (double)g, (double)b), full.CorrectColor(r, g, b));
+    }
+
+    [Fact]
+    public void FullColorStrengthGoesPartOfTheWay()
+    {
+        var half = RenderSettings.Default with { FullColor = true, FullColorStrength = 50 };
+
+        // Gain à mi-chemin entre 1 et 255 / 100
+        var (r, g, b) = half.CorrectColor(100, 50, 0);
+        Assert.Equal(177.5, r, 9);
+        Assert.Equal(88.75, g, 9);
+        Assert.Equal(0, b, 9);
+    }
+
+    [Fact]
+    public void AFaintTintIsOnlyPartlyFilled()
+    {
+        var full = RenderSettings.Default with { FullColor = true };
+
+        // Écart de 18 entre composantes, entre neutre (8) et colorée (48) : poussée au quart du chemin
+        var (r, _, _) = full.CorrectColor(100, 82, 82);
+        Assert.Equal(100 * (1 + (2.55 - 1) * 0.25), r, 9);
     }
 
     [Fact]
@@ -196,7 +231,7 @@ public class RenderSettingsTests
         var render = new RenderSettings
         {
             Multiplier = 135, MinBrightness = 5, MaxBrightness = 85, ColorMode = ColorMode.Dominant,
-            DominantSensitivity = 70, Saturation = 140, Gamma = 1.6, FullColor = true, WhiteRed = 95,
+            DominantSensitivity = 70, Saturation = 140, Gamma = 1.6, FullColor = true, FullColorStrength = 60, WhiteRed = 95,
             WhiteGreen = 90, WhiteBlue = 80, Smooth = false, SmoothingMs = 600, SendThreshold = 4
         };
         var config = new AppConfig();
