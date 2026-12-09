@@ -61,6 +61,7 @@ public sealed class AppController : IDisposable
         Engine = new SyncEngine(Govee)
         {
             Render = RenderSettings.FromConfig(Config),
+            Analysis = AnalysisSettings.FromConfig(Config),
             TargetFps = Config.CaptureFps,
             AutoFps = Config.CaptureFpsAuto,
             StaticScreenTimeout = StaticScreenTimeout(Config),
@@ -324,6 +325,28 @@ public sealed class AppController : IDisposable
     /// <summary>Rendu d'origine (les valeurs par défaut), enregistré aussitôt.</summary>
     public void ResetRender() => SetRender(RenderSettings.Default, saveNow: true);
 
+    // ===== Analyse =====
+
+    /// <summary>Analyse en cours (bandes noires, taille de la miniature, poids des écrans).</summary>
+    public AnalysisSettings Analysis => Engine.Analysis;
+
+    /// <summary>Comme <see cref="SetRender"/> : appliquée tout de suite, enregistrée un peu plus tard ou aussitôt.</summary>
+    public void SetAnalysis(AnalysisSettings analysis, bool saveNow = false)
+    {
+        analysis = analysis.Normalized();
+        if (!analysis.SameAs(Engine.Analysis))
+        {
+            Engine.Analysis = analysis;
+            analysis.WriteTo(Config);
+        }
+        _deferredSave.Stop();
+        if (saveNow)
+            Config.Save();
+        else
+            _deferredSave.Start();
+        _window?.SyncAnalysis();
+    }
+
     // ===== Verrouillage de la session =====
 
     private void OnSessionLocked()
@@ -476,7 +499,7 @@ public sealed class AppController : IDisposable
         SetStatus(Status);
     }
 
-    /// <summary>Enregistrement différé des réglages à curseur (couleur fixe, rendu).</summary>
+    /// <summary>Enregistrement différé des réglages à curseur (couleur fixe, rendu, analyse).</summary>
     private readonly DispatcherTimer _deferredSave = new() { Interval = TimeSpan.FromMilliseconds(600) };
 
     /// <summary>Description courte de la couleur fixe : « Éteinte », « #FF7A1A · 80 % », « Blanc 2700 K · 80 % ».</summary>

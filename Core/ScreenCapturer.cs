@@ -110,7 +110,7 @@ public sealed class CaptureDevice
 /// <summary>
 /// Capture GPU via Windows.Graphics.Capture, d'un écran entier ou d'une fenêtre
 /// (secours pour les jeux en plein écran exclusif que la capture d'écran ne voit pas).
-/// La frame reste en VRAM : un pixel shader la réduit directement en miniature (~160×90),
+/// La frame reste en VRAM : un pixel shader la réduit directement en miniature (~120×67 par défaut),
 /// chaque pixel de sortie étant la moyenne du bloc d'écran qu'il couvre — sans copie
 /// pleine résolution ni chaîne de mipmaps (dont la dernière réduction impaire, en 4K,
 /// échantillonnait au lieu de moyenner). Seule la miniature est rapatriée sur le CPU.
@@ -123,8 +123,23 @@ public sealed class CaptureDevice
 /// </summary>
 public sealed class ScreenCapturer : IDisposable
 {
-    private const int MaxSmallDimension = 160;
+    public const int DefaultMaxSmallDimension = 160;
     private const int MaxTapsPerAxis = 16;   // au-delà (écrans > 5K), le bloc est sous-échantillonné
+
+    /// <summary>
+    /// Taille de la miniature d'une surface : divisée par deux jusqu'à ce que sa plus grande
+    /// dimension passe sous <paramref name="maxDimension"/> (comme une chaîne de mipmaps).
+    /// </summary>
+    public static (int Width, int Height) ThumbnailSize(int width, int height, int maxDimension)
+    {
+        int w = width, h = height;
+        while (Math.Max(w, h) > maxDimension)
+        {
+            w = Math.Max(1, w / 2);
+            h = Math.Max(1, h / 2);
+        }
+        return (w, h);
+    }
 
     // ===== Interop WinRT (GraphicsCaptureItem depuis HMONITOR/HWND, texture D3D depuis une surface) =====
 
@@ -229,6 +244,8 @@ public sealed class ScreenCapturer : IDisposable
 
     private int _width;
     private int _height;
+    private readonly int _maxSmallDimension;
+    private readonly int _maxTaps;                   // échantillons par axe au plus (blocs plus grands en miniature basse)
 
     public int SmallWidth { get; private set; }
     public int SmallHeight { get; private set; }
@@ -240,10 +257,15 @@ public sealed class ScreenCapturer : IDisposable
     /// <param name="captureWindow">Si non nul, capture cette fenêtre au lieu de l'écran.</param>
     /// <param name="interrupt">Événement qui interrompt l'attente d'une frame (pause, changement d'écran, arrêt).</param>
     /// <param name="device">Device partagé de l'adaptateur de l'écran ; null = device propre à cette capture.</param>
+    /// <param name="maxSmallDimension">Plus grande dimension de la miniature au plus (précision de l'analyse).</param>
     public ScreenCapturer(MonitorInfo monitor, IntPtr captureWindow = default, WaitHandle? interrupt = null,
-        CaptureDevice? device = null)
+        CaptureDevice? device = null, int maxSmallDimension = DefaultMaxSmallDimension)
     {
         IsWindowCapture = captureWindow != IntPtr.Zero;
+        _maxSmallDimension = Math.Max(8, maxSmallDimension);
+        // Miniature plus petite que par défaut : blocs plus grands, autant d'échantillons au total
+        // qu'à la taille par défaut, pour garder une moyenne exacte jusqu'aux écrans 5K
+        _maxTaps = Math.Max(MaxTapsPerAxis, MaxTapsPerAxis * DefaultMaxSmallDimension / _maxSmallDimension);
         _waitHandles = interrupt is null ? new WaitHandle[] { _frameReady } : new[] { _frameReady, interrupt };
 
         _gpu = device ?? new CaptureDevice(monitor.AdapterIndex);
@@ -302,16 +324,8 @@ public sealed class ScreenCapturer : IDisposable
 
     private void CreateScalingResources(int width, int height)
     {
-        // Même miniature qu'avec une chaîne de mipmaps : la taille est divisée par deux
-        // jusqu'à passer sous MaxSmallDimension ; ses pixels pavent tout l'écran
-        int w = width, h = height;
-        while (Math.Max(w, h) > MaxSmallDimension)
-        {
-            w = Math.Max(1, w / 2);
-            h = Math.Max(1, h / 2);
-        }
-        SmallWidth = w;
-        SmallHeight = h;
+        // Même miniature qu'avec une chaîne de mipmaps ; ses pixels pavent tout l'écran
+        (SmallWidth, SmallHeight) = ThumbnailSize(width, height, _maxSmallDimension);
 
         _region = new ScreenRegion(0, 0, width, height);
         var shaderParams = ShaderParamsFor(_region);
@@ -352,8 +366,8 @@ public sealed class ScreenCapturer : IDisposable
     private ShaderParams ShaderParamsFor(ScreenRegion region)
     {
         float blockX = (float)region.Width / SmallWidth, blockY = (float)region.Height / SmallHeight;
-        uint tapsX = (uint)Math.Clamp((int)MathF.Round(blockX / 2), 1, MaxTapsPerAxis);
-        uint tapsY = (uint)Math.Clamp((int)MathF.Round(blockY / 2), 1, MaxTapsPerAxis);
+        uint tapsX = (uint)Math.Clamp((int)MathF.Round(blockX / 2), 1, _maxTaps);
+        uint tapsY = (uint)Math.Clamp((int)MathF.Round(blockY / 2), 1, _maxTaps);
         return new ShaderParams
         {
             InvWidth = 1f / _width,

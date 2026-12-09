@@ -117,6 +117,8 @@ public sealed class SyncEngine : IDisposable
 
     private volatile RenderSettings _render = RenderSettings.Default;
     private volatile bool _renderChanged;              // rendu modifié : recalculer la couleur sans attendre une image
+    private volatile AnalysisSettings _analysis = AnalysisSettings.Default;
+    private volatile bool _analysisChanged;            // analyse modifiée : remesurer, recréer les captures si la miniature change
 
     /// <summary>
     /// Rendu (luminosité, couleur, lissage, seuils d'envoi), pris en compte tout de suite, même
@@ -129,6 +131,21 @@ public sealed class SyncEngine : IDisposable
         {
             _render = value.Normalized();
             _renderChanged = true;
+            _wake.Set();
+        }
+    }
+
+    /// <summary>
+    /// Analyse (bandes noires, taille de la miniature, poids des écrans), prise en compte tout de
+    /// suite, même sur une image figée. Une autre taille de miniature recrée les sessions de capture.
+    /// </summary>
+    public AnalysisSettings Analysis
+    {
+        get => _analysis;
+        set
+        {
+            _analysis = value.Normalized();
+            _analysisChanged = true;
             _wake.Set();
         }
     }
@@ -252,6 +269,8 @@ public sealed class SyncEngine : IDisposable
     {
         var screens = new List<CapturedScreen>();      // écrans capturés en ce moment
         var measured = new List<FrameStats>();
+        var weights = new List<double>();
+        var analysis = _analysis;                      // analyse appliquée aux mesures en cours
         WaitHandle[]? handles = null;                  // frames de chaque écran + réveil
         long lastCheck = 0;
         bool errorReported = false;
@@ -333,6 +352,25 @@ public sealed class SyncEngine : IDisposable
             if (_powerPending)
                 SetLamp(!_idle);
 
+            // Analyse modifiée : autre miniature → sessions recréées ; autres bandes noires → les
+            // dernières miniatures sont remesurées (un écran figé n'envoie plus d'image)
+            if (_analysisChanged)
+            {
+                _analysisChanged = false;
+                var previous = analysis;
+                analysis = _analysis;
+                foreach (var screen in screens)
+                {
+                    if (screen.Capturer is not { } capturer)
+                        continue;
+                    if (analysis.ThumbnailSize != previous.ThumbnailSize)
+                        screen.Recreate = true;
+                    else if (analysis.Letterbox != previous.Letterbox && screen.HasStats)
+                        Measure(screen, capturer, analysis);
+                }
+                recombine = true;
+            }
+
             // (Re)création des sessions : écran choisi, bascule plein écran, après une erreur
             foreach (var screen in screens)
             {
@@ -340,7 +378,7 @@ public sealed class SyncEngine : IDisposable
                     continue;
                 if (screen.Failed && Pacing.Now < screen.RetryAt)
                     continue;
-                OpenCapture(screen);
+                OpenCapture(screen, analysis.ThumbnailSize);
                 structureChanged = true;   // ancienne session fermée dans tous les cas
             }
 
@@ -386,14 +424,14 @@ public sealed class SyncEngine : IDisposable
                     if (result == CaptureResult.Frame)
                     {
                         screen.LastFrame = Pacing.Now;
-                        Analyze(screen, capturer);
+                        Analyze(screen, capturer, analysis);
                         newFrame = true;
                     }
                     else if (result == CaptureResult.Timeout && capturer.HasUnreadFrame &&
                              Pacing.ElapsedMs(screen.LastFrame) >= FlushAfterMs && capturer.TryReadLatest(screen.Buffer!))
                     {
                         // L'image s'est figée : sans cette lecture, la lampe resterait sur l'avant-dernière
-                        Analyze(screen, capturer);
+                        Analyze(screen, capturer, analysis);
                         newFrame = true;
                     }
                 }
@@ -432,6 +470,7 @@ public sealed class SyncEngine : IDisposable
             recombine = false;
 
             measured.Clear();
+            weights.Clear();
             var render = _render;
             var thresholds = render.Dominant;
             bool dominant = render.ColorMode == ColorMode.Dominant;
@@ -442,10 +481,11 @@ public sealed class SyncEngine : IDisposable
                 // Passage en mode dominante ou autre sensibilité : un écran figé n'envoie plus
                 // d'image, on remesure sa dernière miniature pour avoir ses teintes
                 if (dominant && !screen.Stats.HasHuesFor(thresholds) && screen.Capturer is { } capturer)
-                    FrameAnalyzer.Measure(screen.Buffer!, capturer.SmallWidth, capturer.SmallHeight, true, screen.Stats, thresholds);
+                    Measure(screen, capturer, analysis);
                 measured.Add(screen.Stats);
+                weights.Add(analysis.WeightOf(screen.Monitor.DeviceName));
             }
-            var color = FrameAnalyzer.Combine(measured, render.ColorMode, out var combinedAverage, thresholds);
+            var color = FrameAnalyzer.Combine(measured, render.ColorMode, out var combinedAverage, thresholds, weights);
 
             // Écran figé jugé sur la moyenne, quel que soit le mode de couleur
             if (CheckStaticScreen(combinedAverage))
@@ -455,12 +495,18 @@ public sealed class SyncEngine : IDisposable
         CloseAll(screens);
     }
 
-    /// <summary>Mesure la miniature d'un écran (et surveille l'image noire d'un plein écran exclusif).</summary>
-    private void Analyze(CapturedScreen screen, ScreenCapturer capturer)
+    /// <summary>Mesure la dernière miniature d'un écran avec le rendu (mode, seuils) et l'analyse en cours.</summary>
+    private void Measure(CapturedScreen screen, ScreenCapturer capturer, AnalysisSettings analysis)
     {
         var render = _render;
         FrameAnalyzer.Measure(screen.Buffer!, capturer.SmallWidth, capturer.SmallHeight,
-            render.ColorMode == ColorMode.Dominant, screen.Stats, render.Dominant);
+            render.ColorMode == ColorMode.Dominant, screen.Stats, render.Dominant, analysis.Letterbox);
+    }
+
+    /// <summary>Mesure la miniature d'un écran (et surveille l'image noire d'un plein écran exclusif).</summary>
+    private void Analyze(CapturedScreen screen, ScreenCapturer capturer, AnalysisSettings analysis)
+    {
+        Measure(screen, capturer, analysis);
         screen.HasStats = true;
 
         // Image entièrement noire : possible jeu plein écran que la capture ne voit pas
@@ -618,20 +664,26 @@ public sealed class SyncEngine : IDisposable
         capturer.SetRegion(known && state.FullscreenWindow == IntPtr.Zero ? state.WorkArea : null);
 
     /// <summary>Ouvre la session de capture d'un écran (ou de sa fenêtre de secours) ; true si réussi.</summary>
-    private bool OpenCapture(CapturedScreen screen)
+    private bool OpenCapture(CapturedScreen screen, int thumbnailSize)
     {
         screen.Capturer?.Dispose();
         screen.Capturer = null;
         try
         {
-            var capturer = new ScreenCapturer(screen.Monitor, screen.FallbackWindow, device: DeviceFor(screen.Monitor));
+            var capturer = new ScreenCapturer(screen.Monitor, screen.FallbackWindow, device: DeviceFor(screen.Monitor),
+                maxSmallDimension: thumbnailSize);
             if (_desktop is { } desktop)
             {
                 desktop.Screens.TryGetValue(screen.Monitor.DeviceName, out var state);
                 ApplyCaptureRegion(capturer, state, desktop.Screens.ContainsKey(screen.Monitor.DeviceName));
             }
             if (screen.Buffer is null || screen.Buffer.Length != capturer.SmallWidth * capturer.SmallHeight * 4)
+            {
+                // Autre taille de miniature : la miniature est vide, l'écran ne compte plus dans la
+                // couleur jusqu'à sa première image (la capture en envoie une dès son démarrage)
                 screen.Buffer = new byte[capturer.SmallWidth * capturer.SmallHeight * 4];
+                screen.HasStats = false;
+            }
             screen.Capturer = capturer;
             screen.Recreate = false;
             screen.Failed = false;

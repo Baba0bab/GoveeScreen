@@ -65,6 +65,20 @@ public class AppConfig
     public int SmoothingMs { get; set; } = RenderSettings.DefaultSmoothingMs;
     /// <summary>Précision des envois (1–10) : écart minimal avant d'envoyer une couleur.</summary>
     public int SendThreshold { get; set; } = RenderSettings.DefaultSendThreshold;
+
+    // ===== Analyse (page Écran, voir AnalysisSettings) : valeurs par défaut = analyse d'avant ces réglages =====
+    /// <summary>Bandes noires : "off", "topbottom" (haut et bas) ou "all" (tous les côtés) ; valeur inconnue = haut et bas.</summary>
+    public string Letterbox { get; set; } = "topbottom";
+    /// <summary>Pixel noir sous cette valeur (sur 255) pour toutes ses composantes.</summary>
+    public int LetterboxDarkThreshold { get; set; } = LetterboxSettings.Default.DarkThreshold;
+    /// <summary>% de pixels noirs pour qu'une ligne ou une colonne soit une bande.</summary>
+    public int LetterboxLineShare { get; set; } = LetterboxSettings.Default.LineSharePercent;
+    /// <summary>Taille maximale d'une bande, en % de la hauteur ou de la largeur.</summary>
+    public int LetterboxMaxSize { get; set; } = LetterboxSettings.Default.MaxBarPercent;
+    /// <summary>Plus grande dimension de la miniature analysée : 80, 160, 320 ou 640.</summary>
+    public int AnalysisSize { get; set; } = AnalysisSettings.DefaultThumbnailSize;
+    /// <summary>Poids des écrans (nom de périphérique → %, 10–100) ; absent = 100.</summary>
+    public Dictionary<string, int>? MonitorWeights { get; set; }
     public int CaptureFps { get; set; } = 30;
     public bool CaptureFpsAuto { get; set; } = true;
     public string? DeviceModel { get; set; }   // SKU renvoyé par la découverte (ex. "H6008"), affichage seulement

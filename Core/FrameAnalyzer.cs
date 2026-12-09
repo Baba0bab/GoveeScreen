@@ -68,24 +68,23 @@ public sealed class FrameStats
 }
 
 /// <summary>
-/// Analyse la miniature BGRA : détection des bandes noires (letterbox) haut/bas,
-/// puis couleur (moyenne ou dominante) et luminance (Rec. 709) sur la zone utile.
+/// Analyse la miniature BGRA : détection des bandes noires (en haut et en bas, et sur les côtés
+/// selon <see cref="LetterboxSettings"/>), puis couleur (moyenne ou dominante) et luminance
+/// (Rec. 709) sur la zone utile.
 /// Plusieurs écrans : chacun est mesuré à part (ses bandes noires, sa zone utile), puis les
-/// mesures sont combinées avec le même poids par écran, quelle que soit sa résolution.
+/// mesures sont combinées avec le poids de chaque écran (le même par défaut), quelle que soit
+/// sa résolution.
 /// </summary>
 public static class FrameAnalyzer
 {
-    private const int DarkThreshold = 22;      // Canal < 22/255 = pixel sombre
-    private const double DarkRowTolerance = 0.97; // Une ligne est "bande noire" si ≥97% de pixels sombres
-
     // Couleur dominante : seuils dans DominantThresholds (par défaut : pixel gris sous 32/255 d'écart
     // entre composantes, trop sombre sous 40/255 ; moyenne sous 2 % de pixels colorés, dominante seule
     // à partir de 15 %)
     private const int HueBins = FrameStats.HueBins;
 
     public static FrameColor Analyze(byte[] bgra, int width, int height, ColorMode mode = ColorMode.Average,
-        DominantThresholds? thresholds = null) =>
-        Analyze(bgra, width, height, mode, out _, thresholds);
+        DominantThresholds? thresholds = null, LetterboxSettings? letterbox = null) =>
+        Analyze(bgra, width, height, mode, out _, thresholds, letterbox);
 
     /// <param name="average">
     /// Couleur moyenne de l'image, quel que soit le mode : c'est elle qui dit si l'image a changé
@@ -93,10 +92,10 @@ public static class FrameAnalyzer
     /// un film à la teinte constante.
     /// </param>
     public static FrameColor Analyze(byte[] bgra, int width, int height, ColorMode mode, out FrameColor average,
-        DominantThresholds? thresholds = null)
+        DominantThresholds? thresholds = null, LetterboxSettings? letterbox = null)
     {
         var stats = new FrameStats();
-        Measure(bgra, width, height, mode == ColorMode.Dominant, stats, thresholds);
+        Measure(bgra, width, height, mode == ColorMode.Dominant, stats, thresholds, letterbox);
         return Combine(new[] { stats }, mode, out average, thresholds);
     }
 
@@ -105,18 +104,28 @@ public static class FrameAnalyzer
     /// <paramref name="hues"/>, histogramme des teintes pour la couleur dominante.
     /// </summary>
     public static void Measure(byte[] bgra, int width, int height, bool hues, FrameStats stats,
-        DominantThresholds? thresholds = null)
+        DominantThresholds? thresholds = null, LetterboxSettings? letterbox = null)
     {
-        // Détection des lignes sombres contiguës en haut et en bas (au plus 1/3 de l'image chacune)
-        int maxBar = height / 3;
-        int skipTop = CountDarkRows(bgra, width, 0, 1, maxBar);
-        int skipBottom = CountDarkRows(bgra, width, height - 1, -1, maxBar);
+        // Lignes sombres contiguës en haut et en bas, puis colonnes sombres à gauche et à droite
+        // de la zone restante (au plus MaxBarPercent de l'image de chaque côté)
+        var bars = letterbox ?? LetterboxSettings.Default;
+        int startY = 0, endY = height, startX = 0, endX = width;
+        if (bars.Mode != LetterboxMode.Off)
+        {
+            int maxBar = bars.MaxBar(height);
+            startY = CountDarkLines(bgra, width, 0, height, 0, 1, maxBar, vertical: false, bars);
+            endY = height - CountDarkLines(bgra, width, 0, height, height - 1, -1, maxBar, vertical: false, bars);
+            if (bars.Mode == LetterboxMode.All && endY > startY)
+            {
+                int maxSide = bars.MaxBar(width);
+                startX = CountDarkLines(bgra, width, startY, endY, 0, 1, maxSide, vertical: true, bars);
+                endX = width - CountDarkLines(bgra, width, startY, endY, width - 1, -1, maxSide, vertical: true, bars);
+            }
+        }
 
-        int startY = skipTop;
-        int endY = height - skipBottom;
         stats.HasHues = false;
         stats.Colorful = 0;
-        if (endY <= startY)
+        if (endY <= startY || endX <= startX)
         {
             // Image entièrement noire
             stats.R = stats.G = stats.B = 0;
@@ -128,7 +137,7 @@ public static class FrameAnalyzer
         for (int y = startY; y < endY; y++)
         {
             int row = y * width * 4;
-            for (int x = 0; x < width; x++)
+            for (int x = startX; x < endX; x++)
             {
                 int i = row + x * 4;
                 sumB += bgra[i];
@@ -137,43 +146,50 @@ public static class FrameAnalyzer
             }
         }
 
-        long count = (long)(endY - startY) * width;
+        long count = (long)(endY - startY) * (endX - startX);
         stats.Pixels = count;
         stats.R = sumR / (double)count;
         stats.G = sumG / (double)count;
         stats.B = sumB / (double)count;
         if (hues)
-            MeasureHues(bgra, width, startY, endY, stats, thresholds ?? DominantThresholds.Default);
+            MeasureHues(bgra, width, startY, endY, startX, endX, stats, thresholds ?? DominantThresholds.Default);
     }
 
     /// <summary>
-    /// Couleur de plusieurs écrans, chacun avec le même poids : moyenne des moyennes et, en
-    /// mode dominante, histogrammes de teintes ramenés à la surface de chaque écran puis additionnés.
-    /// Un seul écran donne le résultat de l'analyse d'une seule image.
+    /// Couleur de plusieurs écrans : moyenne des moyennes pondérée par <paramref name="weights"/>
+    /// (le même poids pour tous sans) et, en mode dominante, histogrammes de teintes ramenés à la
+    /// surface de chaque écran, pondérés de même, puis additionnés.
+    /// Un seul écran donne le résultat de l'analyse d'une seule image, quel que soit son poids.
     /// </summary>
+    /// <param name="weights">Poids de chaque écran (même ordre que <paramref name="screens"/>), positifs.</param>
     public static FrameColor Combine(IReadOnlyList<FrameStats> screens, ColorMode mode, out FrameColor average,
-        DominantThresholds? thresholds = null)
+        DominantThresholds? thresholds = null, IReadOnlyList<double>? weights = null)
     {
         if (screens.Count == 0)
         {
             average = new FrameColor(0, 0, 0, 0);
             return average;
         }
+        if (screens.Count == 1 || weights is null || weights.Count != screens.Count)
+            weights = null;   // poids égaux : calcul à l'identique d'avant les poids
 
-        double r = 0, g = 0, b = 0;
+        double r = 0, g = 0, b = 0, total = 0;
         bool anyContent = false;
-        foreach (var screen in screens)
+        for (int i = 0; i < screens.Count; i++)
         {
-            r += screen.R;
-            g += screen.G;
-            b += screen.B;
+            var screen = screens[i];
+            double weight = weights?[i] ?? 1;
+            r += screen.R * weight;
+            g += screen.G * weight;
+            b += screen.B * weight;
+            total += weight;
             anyContent |= screen.Pixels > 0;
         }
-        average = ToColor(r / screens.Count, g / screens.Count, b / screens.Count);
+        average = ToColor(r / total, g / total, b / total);
         if (mode != ColorMode.Dominant || !anyContent)
             return average;
 
-        var (dr, dg, db) = Dominant(screens, (average.R, average.G, average.B), thresholds ?? DominantThresholds.Default);
+        var (dr, dg, db) = Dominant(screens, (average.R, average.G, average.B), thresholds ?? DominantThresholds.Default, weights);
         // La luminosité suit toujours l'image entière : seule la teinte change d'un mode à l'autre
         return new FrameColor(dr, dg, db, average.BrightnessPercent);
     }
@@ -188,7 +204,8 @@ public static class FrameAnalyzer
     /// <summary>
     /// Histogramme des teintes des pixels colorés de la zone utile, pondéré par leur saturation (chroma).
     /// </summary>
-    private static void MeasureHues(byte[] bgra, int width, int startY, int endY, FrameStats stats, DominantThresholds thresholds)
+    private static void MeasureHues(byte[] bgra, int width, int startY, int endY, int startX, int endX,
+        FrameStats stats, DominantThresholds thresholds)
     {
         int minChroma = thresholds.MinChroma, minValue = thresholds.MinValue;
         Span<double> weight = stats.Weight;
@@ -204,7 +221,7 @@ public static class FrameAnalyzer
         for (int y = startY; y < endY; y++)
         {
             int row = y * width * 4;
-            for (int x = 0; x < width; x++)
+            for (int x = startX; x < endX; x++)
             {
                 int i = row + x * 4;
                 int b = bgra[i], g = bgra[i + 1], r = bgra[i + 2];
@@ -239,25 +256,28 @@ public static class FrameAnalyzer
     /// une teinte en deux. Peu de pixels colorés (document, image grise) : on glisse
     /// progressivement vers la moyenne, sans saut d'une image à l'autre.
     /// Plusieurs écrans : chaque histogramme est ramené à la surface utile de son écran
-    /// (un écran 4K ne pèse pas plus qu'un écran 1080p).
+    /// (un écran 4K ne pèse pas plus qu'un écran 1080p), puis multiplié par le poids de l'écran.
     /// </summary>
     private static (byte R, byte G, byte B) Dominant(IReadOnlyList<FrameStats> screens, (byte R, byte G, byte B) average,
-        DominantThresholds thresholds)
+        DominantThresholds thresholds, IReadOnlyList<double>? weights)
     {
         Span<double> weight = stackalloc double[HueBins];
         Span<double> sumR = stackalloc double[HueBins];
         Span<double> sumG = stackalloc double[HueBins];
         Span<double> sumB = stackalloc double[HueBins];
-        double share = 0;
+        double share = 0, total = 0;
         bool anyColorful = false;
 
-        foreach (var screen in screens)
+        for (int i = 0; i < screens.Count; i++)
         {
+            var screen = screens[i];
+            double screenWeight = weights?[i] ?? 1;
+            total += screenWeight;
             if (!screen.HasHues || screen.Pixels == 0 || screen.Colorful == 0)
                 continue;
             anyColorful = true;
             // Un seul écran : sommes brutes, à l'identique de l'analyse d'une seule image
-            double scale = screens.Count == 1 ? 1 : 1.0 / screen.Pixels;
+            double scale = screens.Count == 1 ? 1 : screenWeight / screen.Pixels;
             for (int bin = 0; bin < HueBins; bin++)
             {
                 weight[bin] += screen.Weight[bin] * scale;
@@ -265,11 +285,11 @@ public static class FrameAnalyzer
                 sumG[bin] += screen.SumG[bin] * scale;
                 sumB[bin] += screen.SumB[bin] * scale;
             }
-            share += screen.Colorful / (double)screen.Pixels;
+            share += screenWeight * screen.Colorful / screen.Pixels;
         }
         if (!anyColorful)
             return average;
-        share /= screens.Count;
+        share /= total;
 
         int best = 0;
         double bestScore = -1;
@@ -298,21 +318,30 @@ public static class FrameAnalyzer
     private static byte Mix(byte from, double to, double t) =>
         (byte)Math.Clamp(Math.Round(from + (to - from) * t), 0, 255);
 
-    private static int CountDarkRows(byte[] bgra, int width, int startRow, int step, int maxRows)
+    /// <summary>
+    /// Lignes (ou colonnes si <paramref name="vertical"/>) sombres contiguës à partir de
+    /// <paramref name="start"/>, dans le sens <paramref name="step"/>, au plus <paramref name="maxLines"/>.
+    /// Une colonne n'est lue qu'entre les lignes <paramref name="fromRow"/> et <paramref name="toRow"/>
+    /// (sous les bandes du haut, au-dessus de celles du bas).
+    /// </summary>
+    private static int CountDarkLines(byte[] bgra, int width, int fromRow, int toRow, int start, int step,
+        int maxLines, bool vertical, LetterboxSettings bars)
     {
+        int threshold = bars.DarkThreshold;
+        double share = bars.LineSharePercent / 100.0;
+        int length = vertical ? toRow - fromRow : width;
         int dark = 0;
-        for (int n = 0; n < maxRows; n++)
+        for (int n = 0; n < maxLines; n++)
         {
-            int y = startRow + n * step;
-            int row = y * width * 4;
+            int line = start + n * step;
             int darkPixels = 0;
-            for (int x = 0; x < width; x++)
+            for (int k = 0; k < length; k++)
             {
-                int i = row + x * 4;
-                if (bgra[i] < DarkThreshold && bgra[i + 1] < DarkThreshold && bgra[i + 2] < DarkThreshold)
+                int i = vertical ? ((fromRow + k) * width + line) * 4 : (line * width + k) * 4;
+                if (bgra[i] < threshold && bgra[i + 1] < threshold && bgra[i + 2] < threshold)
                     darkPixels++;
             }
-            if (darkPixels / (double)width < DarkRowTolerance)
+            if (darkPixels / (double)length < share)
                 break;
             dark++;
         }

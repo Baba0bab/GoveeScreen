@@ -27,14 +27,14 @@ GoveeScreen lit la couleur de votre écran et l'envoie à une lampe Govee sur vo
 
 ## Fonctionnalités
 
-- **Capture GPU** (Windows.Graphics.Capture + Direct3D 11) : l'image reste en mémoire vidéo et un pixel shader la réduit en miniature ~160×90 (moyenne exacte par bloc) avant que quoi que ce soit n'arrive au processeur. Compatible jeux et vidéos en plein écran.
+- **Capture GPU** (Windows.Graphics.Capture + Direct3D 11) : l'image reste en mémoire vidéo et un pixel shader la réduit en petite miniature (moyenne exacte par bloc, environ 120×67 par défaut, plus fine sur demande) avant que quoi que ce soit n'arrive au processeur. Compatible jeux et vidéos en plein écran.
 - **Quasiment aucune charge sur un écran fixe** : Windows ne fournit une image que si elle change, et la capture est entièrement libérée pendant la pause.
 - **Cadence** : *Auto* (jusqu'à 30 FPS, le rythme accepté par la lampe) ou fixe 10 / 15 / 30 / 60 FPS, tenue précisément même sur écran 144 / 240 Hz (limitée à la source sous Windows 11 24H2+).
 - **Plein écran exclusif** : si l'écran capturé reste noir 2 s (certains jeux anciens), GoveeScreen bascule sur la capture de la fenêtre du jeu, puis revient.
 - **Couleur moyenne ou dominante** : la lampe prend au choix la couleur moyenne de l'écran ou sa teinte vive la plus présente, plus fidèle sur une image sombre ou chargée.
-- **Échantillonnage intelligent** : bandes noires (letterbox) détectées et ignorées, barre des tâches exclue hors plein écran, transitions lissées (désactivable).
+- **Échantillonnage intelligent** : bandes noires détectées et ignorées (en haut et en bas par défaut, de tous les côtés ou pas du tout, avec des seuils réglables), barre des tâches exclue hors plein écran, transitions lissées (désactivable).
 - **Détection des lampes** : trouve les lampes Govee du réseau (multicast) et teste la connexion.
-- **Plusieurs écrans** : la lampe suit un écran ou les couleurs combinées de plusieurs (chacun compte autant), avec le vrai nom commercial des moniteurs.
+- **Plusieurs écrans** : la lampe suit un écran ou les couleurs combinées de plusieurs (chacun compte autant, ou selon un poids choisi), avec le vrai nom commercial des moniteurs.
 - **Priorité au plein écran** : en option, quand un jeu ou une vidéo est en plein écran, la lampe ne suit que son écran ; avec plusieurs applications en plein écran, celle utilisée en dernier l'emporte, ou le type d'application (jeu, vidéo, autre) ou un ordre des écrans choisi.
 - **Couleur fixe** : à la place de l'écran, la lampe peut garder une couleur choisie (prête, personnalisée ou un blanc du chaud au froid, avec sa propre luminosité) ou rester éteinte. Avec la *priorité au plein écran*, la lampe ne s'allume que pour les jeux et vidéos en plein écran, puis revient à la couleur fixe.
 - **Rendu** : intensité de 10 % à 400 % avec une luminosité minimale et maximale, ou une luminosité fixe ; correction des couleurs (saturation, gamma, couleur pleine, balance des blancs) ; durée des transitions et seuil d'envoi. Par défaut, les couleurs de l'écran sont gardées telles quelles.

@@ -9,11 +9,16 @@ All notable changes to this project are documented here. The format follows [Kee
   - *Brightness*: the intensity is now a slider from 10 % to 400 % (also on the home page), with a *minimum* and a *maximum brightness* for the lamp. *Fixed brightness* replaces *Max*: the lamp stays at the maximum brightness and only the color follows the screen.
   - *Color*: *Lamp color* (average or dominant) moves here from the *Display* page, with a *sensitivity* for the dominant color (how small or pale a colored area may be to win over the average). Color correction for the screen's colors: *Saturation* (0 to 200 %), *Gamma* (0.5 to 3), *Full color* (colors pushed to full strength, all the way or only part of it, so that only the brightness shows how dark the image is; black, greys and white stay as they are) and *White balance* (red, green and blue gains, to correct the tint of the lamp). The fixed color is never corrected.
   - *Transitions*: *Smooth transitions* moves here from the *Display* page, with the *transition duration* (0.05 to 2 s, 0.23 s by default), and a *send threshold*: the smallest change sent to the lamp.
+- *Display → Capture* gets settings for what is analyzed. They apply right away, even on a still image, and their defaults give the analysis of earlier versions.
+  - *Analysis precision*: size of the reduced image that is analyzed, *Low*, *Normal* (as before, about 120 px wide), *High* or *Very high* (about 480 px wide, 16 times more pixels). Higher finds black bars and small colored areas more accurately, at a higher GPU/CPU cost; the average color does not change, the reduced image is already an exact average of the screen.
+  - *Black bars*: *Off*, *Top and bottom* (as before) or *All sides*, which also leaves out the bars on the left and right (a 4:3 picture on a wide screen). The *black level*, the share of black pixels for a *black line* and the *maximum bar size* can be set.
+  - *Screen weights*: with several displays selected, how much each one counts in the color, from 10 % to 100 % (all at 100 % by default, as before). Applies to the average and the dominant color.
 
 ### Changed
 - Tray menu → *Intensity*: 50 %, 100 % and 200 % set the intensity slider, *Max* turns fixed brightness on; no entry is ticked for another intensity.
 - Existing settings carry over: an intensity of 50 %, 100 % or 200 % becomes the same slider value, *Max* becomes fixed brightness. The former `BrightnessLevel` setting is still written (closest level) for older versions.
 - *Home → Capture* only shows the capture rate: smoothing is now on the *Rendering* page.
+- Changing the analysis precision restarts the capture sessions, with a very short gap.
 
 ## [2.4.0] - 2026-12-05
 

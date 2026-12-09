@@ -27,14 +27,14 @@ GoveeScreen reads the color of your screen and sends it to a Govee light over yo
 
 ## Features
 
-- **GPU capture** (Windows.Graphics.Capture + Direct3D 11): the frame stays in video memory and a pixel shader shrinks it to a ~160×90 thumbnail (exact block average) before anything reaches the CPU. Works with games and videos in full screen.
+- **GPU capture** (Windows.Graphics.Capture + Direct3D 11): the frame stays in video memory and a pixel shader shrinks it to a small thumbnail (exact block average, about 120×67 by default, finer on request) before anything reaches the CPU. Works with games and videos in full screen.
 - **Almost no CPU on a still screen**: Windows only delivers a frame when the image changes, and capture is released entirely while paused.
 - **Frame rate**: *Auto* (up to 30 FPS, the rate the lamp accepts) or fixed 10 / 15 / 30 / 60 FPS, paced accurately even on 144 / 240 Hz displays (limited at the source on Windows 11 24H2+).
 - **Exclusive full screen fallback**: if the captured display stays black for 2 s (some older games), GoveeScreen switches to capturing the game window, then switches back.
 - **Average or dominant color**: the lamp takes either the mean color of the screen or its most present vivid hue, truer on dark or busy images.
-- **Smart sampling**: black bars (letterbox) are detected and ignored, the taskbar is left out outside full screen, colors are smoothed between frames (can be turned off).
+- **Smart sampling**: black bars are detected and ignored (top and bottom by default, all sides or off, with adjustable thresholds), the taskbar is left out outside full screen, colors are smoothed between frames (can be turned off).
 - **Lamp discovery**: finds the Govee lights on your network (multicast) and tests the connection.
-- **Several displays**: the lamp follows one display or the combined colors of several (each counts the same), with the monitors' real model names.
+- **Several displays**: the lamp follows one display or the combined colors of several (each counts the same, or with a weight you choose), with the monitors' real model names.
 - **Full screen first**: optionally, when a game or a video is in full screen, the lamp follows only its display; with several full-screen apps, the one used last wins, or the app type (game, video, other) or a display order you choose.
 - **Fixed color**: instead of the screen, the lamp can keep a color of your choice (ready-made, custom or a white from warm to cool, with its own brightness) or stay off. Combined with *full screen first*, the lamp lights up only for games and videos in full screen, then goes back to the fixed color.
 - **Rendering**: intensity from 10 % to 400 % with a minimum and a maximum brightness, or a fixed brightness; color correction (saturation, gamma, full color, white balance); transition duration and send threshold. The defaults keep the screen's colors as they are.
@@ -124,6 +124,7 @@ Releases are published by GitHub Actions when a version tag is pushed, see [docs
 ├─ Core/                  capture, analysis, lamp protocol, configuration (no UI)
 │  ├─ ScreenCapturer.cs   GPU capture (Windows.Graphics.Capture + Direct3D 11), shader downscale
 │  ├─ FrameAnalyzer.cs    black bars, average or dominant color, Rec. 709 brightness
+│  ├─ AnalysisSettings.cs analysis: black bars, thumbnail size, display weights
 │  ├─ RenderSettings.cs   rendering: brightness, color correction, smoothing, send thresholds
 │  ├─ SyncEngine.cs       capture → analysis → send loop (max 30 messages/s, only on change)
 │  ├─ FixedColor.cs       fixed color (color, white or off) and display / fixed color selection

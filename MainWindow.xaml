@@ -519,6 +519,80 @@
                                 </StackPanel>
                             </Border>
                         </ui:SettingCard>
+
+                        <!-- Taille de la miniature analysée (plus grande dimension au plus) -->
+                        <ui:SettingCard Icon="&#xE71E;" Header="{ui:Tr Display.Precision}"
+                                        Description="{ui:Tr Display.PrecisionDesc}">
+                            <Border Style="{StaticResource SegmentedHost}">
+                                <StackPanel x:Name="PrecisionSegments" Orientation="Horizontal">
+                                    <RadioButton Style="{StaticResource Segment}" GroupName="Precision" Tag="80"
+                                                 Content="{ui:Tr Display.PrecisionLow}" Checked="PrecisionSegment_Checked"/>
+                                    <RadioButton Style="{StaticResource Segment}" GroupName="Precision" Tag="160"
+                                                 Content="{ui:Tr Display.PrecisionNormal}" Checked="PrecisionSegment_Checked"/>
+                                    <RadioButton Style="{StaticResource Segment}" GroupName="Precision" Tag="320"
+                                                 Content="{ui:Tr Display.PrecisionHigh}" Checked="PrecisionSegment_Checked"/>
+                                    <RadioButton Style="{StaticResource Segment}" GroupName="Precision" Tag="640"
+                                                 Content="{ui:Tr Display.PrecisionVeryHigh}" Checked="PrecisionSegment_Checked"/>
+                                </StackPanel>
+                            </Border>
+                        </ui:SettingCard>
+
+                        <!-- Bandes noires : mode puis seuils, grisés quand la détection est désactivée -->
+                        <ui:SettingCard Icon="&#xE7A8;" Header="{ui:Tr Display.Letterbox}"
+                                        Description="{ui:Tr Display.LetterboxDesc}">
+                            <Border Style="{StaticResource SegmentedHost}">
+                                <StackPanel x:Name="LetterboxSegments" Orientation="Horizontal">
+                                    <RadioButton Style="{StaticResource Segment}" GroupName="Letterbox" Tag="off"
+                                                 Content="{ui:Tr Display.LetterboxOff}" Checked="LetterboxSegment_Checked"/>
+                                    <RadioButton Style="{StaticResource Segment}" GroupName="Letterbox" Tag="topbottom"
+                                                 Content="{ui:Tr Display.LetterboxTopBottom}" Checked="LetterboxSegment_Checked"/>
+                                    <RadioButton Style="{StaticResource Segment}" GroupName="Letterbox" Tag="all"
+                                                 Content="{ui:Tr Display.LetterboxAll}" Checked="LetterboxSegment_Checked"/>
+                                </StackPanel>
+                            </Border>
+                        </ui:SettingCard>
+                        <StackPanel x:Name="LetterboxOptions">
+                            <ui:SettingCard Header="{ui:Tr Display.DarkThreshold}" Margin="38,0,0,4"
+                                            Description="{ui:Tr Display.DarkThresholdDesc}">
+                                <StackPanel Orientation="Horizontal">
+                                    <Slider x:Name="DarkThresholdSlider" Style="{StaticResource ValueSlider}" Width="200"
+                                            Minimum="1" Maximum="64" SmallChange="1" LargeChange="8"
+                                            TickFrequency="1" IsSnapToTickEnabled="True"
+                                            AutomationProperties.Name="{ui:Tr Display.DarkThreshold}"
+                                            ValueChanged="AnalysisSlider_ValueChanged"/>
+                                    <TextBlock x:Name="DarkThresholdText" Style="{StaticResource SliderValue}" MinWidth="72" TextAlignment="Right" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </ui:SettingCard>
+                            <ui:SettingCard Header="{ui:Tr Display.LineShare}" Margin="38,0,0,4"
+                                            Description="{ui:Tr Display.LineShareDesc}">
+                                <StackPanel Orientation="Horizontal">
+                                    <Slider x:Name="LineShareSlider" Style="{StaticResource ValueSlider}" Width="200"
+                                            Minimum="50" Maximum="100" SmallChange="1" LargeChange="5"
+                                            TickFrequency="1" IsSnapToTickEnabled="True"
+                                            AutomationProperties.Name="{ui:Tr Display.LineShare}"
+                                            ValueChanged="AnalysisSlider_ValueChanged"/>
+                                    <TextBlock x:Name="LineShareText" Style="{StaticResource SliderValue}" MinWidth="72" TextAlignment="Right" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </ui:SettingCard>
+                            <ui:SettingCard Header="{ui:Tr Display.MaxBar}" Margin="38,0,0,4"
+                                            Description="{ui:Tr Display.MaxBarDesc}">
+                                <StackPanel Orientation="Horizontal">
+                                    <Slider x:Name="MaxBarSlider" Style="{StaticResource ValueSlider}" Width="200"
+                                            Minimum="5" Maximum="45" SmallChange="1" LargeChange="5"
+                                            TickFrequency="1" IsSnapToTickEnabled="True"
+                                            AutomationProperties.Name="{ui:Tr Display.MaxBar}"
+                                            ValueChanged="AnalysisSlider_ValueChanged"/>
+                                    <TextBlock x:Name="MaxBarText" Style="{StaticResource SliderValue}" MinWidth="72" TextAlignment="Right" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </ui:SettingCard>
+                        </StackPanel>
+
+                        <!-- Poids des écrans : affiché à partir de deux écrans, réglable quand plusieurs sont choisis -->
+                        <StackPanel x:Name="MonitorWeightsSection">
+                            <ui:SettingCard x:Name="MonitorWeightsCard" Icon="&#xE7F4;" Header="{ui:Tr Display.Weights}"
+                                            Description="{ui:Tr Display.WeightsDesc}"/>
+                            <StackPanel x:Name="MonitorWeightRows"/>
+                        </StackPanel>
                     </StackPanel>
 
                     <!-- ========== Rendu ========== -->

@@ -4,6 +4,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -97,6 +98,7 @@ public partial class MainWindow : Window
         ResetConnectionHint();
         SyncRender();
         SyncFpsSegments();
+        SyncAnalysis();
         SyncPauseState();
         BuildFixedColorControls();
         SyncMonitors();
@@ -402,6 +404,7 @@ public partial class MainWindow : Window
         SyncFullscreenScope();
         SyncHomeMonitors();
         SyncScreenOrder();
+        SyncMonitorWeights();
         UpdateSummaryTiles();
     }
 
@@ -1096,6 +1099,143 @@ public partial class MainWindow : Window
 
     private void SyncFpsSegments() =>
         CheckSegment(FpsSegments, _app.Config.CaptureFpsAuto ? "0" : _app.Config.CaptureFps.ToString(CultureInfo.InvariantCulture));
+
+    // ===== Analyse : précision, bandes noires, poids des écrans =====
+
+    private void PrecisionSegment_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_updatingUi || sender is not RadioButton { Tag: string tag })
+            return;
+        _app.SetAnalysis(_app.Analysis with { ThumbnailSize = int.Parse(tag, CultureInfo.InvariantCulture) }, saveNow: true);
+    }
+
+    private void LetterboxSegment_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_updatingUi || sender is not RadioButton { Tag: string tag })
+            return;
+        var analysis = _app.Analysis;
+        _app.SetAnalysis(analysis with { Letterbox = analysis.Letterbox with { Mode = AnalysisSettings.ParseLetterbox(tag) } },
+            saveNow: true);
+    }
+
+    /// <summary>Un curseur des bandes noires : appliqué tout de suite, enregistré un peu plus tard.</summary>
+    private void AnalysisSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_updatingUi)
+            return;
+        var analysis = _app.Analysis;
+        var letterbox = analysis.Letterbox;
+        int value = (int)Math.Round(e.NewValue);
+        if (sender == DarkThresholdSlider)
+            letterbox = letterbox with { DarkThreshold = value };
+        else if (sender == LineShareSlider)
+            letterbox = letterbox with { LineSharePercent = value };
+        else if (sender == MaxBarSlider)
+            letterbox = letterbox with { MaxBarPercent = value };
+        else
+            return;
+        _app.SetAnalysis(analysis with { Letterbox = letterbox });
+    }
+
+    private void MonitorWeightSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_updatingUi || sender is not Slider { Tag: MonitorInfo monitor })
+            return;
+        _app.SetAnalysis(_app.Analysis.WithWeight(monitor.DeviceName, (int)Math.Round(e.NewValue)));
+    }
+
+    /// <summary>Contrôles de l'analyse (page Écran) depuis l'analyse en cours.</summary>
+    internal void SyncAnalysis()
+    {
+        var analysis = _app.Analysis;
+        var letterbox = analysis.Letterbox;
+        var wasUpdating = _updatingUi;
+        _updatingUi = true;
+
+        CheckSegment(PrecisionSegments, analysis.ThumbnailSize.ToString(CultureInfo.InvariantCulture));
+        CheckSegment(LetterboxSegments, AnalysisSettings.FormatLetterbox(letterbox.Mode));
+        LetterboxOptions.IsEnabled = letterbox.Mode != LetterboxMode.Off;
+        DarkThresholdSlider.Value = letterbox.DarkThreshold;
+        DarkThresholdText.Text = Loc.T("Display.DarkThresholdValue", letterbox.DarkThreshold);
+        LineShareSlider.Value = letterbox.LineSharePercent;
+        LineShareText.Text = Loc.T("Display.PercentValue", letterbox.LineSharePercent);
+        MaxBarSlider.Value = letterbox.MaxBarPercent;
+        MaxBarText.Text = Loc.T("Display.PercentValue", letterbox.MaxBarPercent);
+
+        _updatingUi = wasUpdating;
+        SyncMonitorWeights();
+    }
+
+    /// <summary>Écrans des lignes de poids (reconstruites seulement quand la liste des écrans change).</summary>
+    private IReadOnlyList<MonitorInfo>? _weightMonitors;
+
+    /// <summary>
+    /// Une ligne de poids par écran, à partir de deux écrans. Seuls les écrans choisis se règlent,
+    /// et seulement quand plusieurs le sont : un écran seul donne sa couleur quel que soit son poids.
+    /// </summary>
+    private void SyncMonitorWeights()
+    {
+        var monitors = _app.Monitors;
+        MonitorWeightsSection.Visibility = monitors.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        var wasUpdating = _updatingUi;
+        _updatingUi = true;
+
+        if (!ReferenceEquals(_weightMonitors, monitors))
+        {
+            _weightMonitors = monitors;
+            MonitorWeightRows.Children.Clear();
+            var labels = MonitorLabels(monitors);
+            for (int i = 0; i < monitors.Count; i++)
+            {
+                var slider = new Slider
+                {
+                    Style = (Style)FindResource("ValueSlider"),
+                    Width = 200,
+                    Minimum = AnalysisSettings.MinWeight,
+                    Maximum = AnalysisSettings.MaxWeight,
+                    SmallChange = 5,
+                    LargeChange = 10,
+                    TickFrequency = 5,
+                    IsSnapToTickEnabled = true,
+                    Tag = monitors[i]
+                };
+                AutomationProperties.SetName(slider, Loc.T("Display.WeightOf", labels[i]));
+                slider.ValueChanged += MonitorWeightSlider_ValueChanged;
+                var value = new TextBlock
+                {
+                    Style = (Style)FindResource("SliderValue"),
+                    MinWidth = 72,
+                    TextAlignment = TextAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var content = new StackPanel { Orientation = Orientation.Horizontal };
+                content.Children.Add(slider);
+                content.Children.Add(value);
+                MonitorWeightRows.Children.Add(new SettingCard
+                {
+                    Header = labels[i],
+                    Description = monitors[i].IsPrimary
+                        ? $"{monitors[i].Resolution} · {Loc.T("Display.Primary")}"
+                        : monitors[i].Resolution,
+                    Margin = new Thickness(38, 0, 0, 4),
+                    Content = content
+                });
+            }
+        }
+
+        var analysis = _app.Analysis;
+        bool several = _app.SelectedMonitors.Count > 1;
+        foreach (var card in MonitorWeightRows.Children.OfType<SettingCard>())
+        {
+            if (card.Content is not StackPanel { Children: [Slider { Tag: MonitorInfo monitor } slider, TextBlock text] })
+                continue;
+            int weight = analysis.WeightOf(monitor.DeviceName);
+            slider.Value = weight;
+            text.Text = Loc.T("Display.PercentValue", weight);
+            card.IsEnabled = several && _app.SelectedMonitors.Contains(monitor);
+        }
+        _updatingUi = wasUpdating;
+    }
 
     // ===== Lampe =====
 
