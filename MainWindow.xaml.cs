@@ -60,8 +60,8 @@ public partial class MainWindow : Window
         _app = app;
         InitializeComponent();
 
-        _navItems = new[] { NavHome, NavDevice, NavDisplay, NavSettings };
-        _pages = new FrameworkElement[] { HomePage, DevicePage, DisplayPage, SettingsPage };
+        _navItems = new[] { NavHome, NavDevice, NavDisplay, NavRender, NavSettings };
+        _pages = new FrameworkElement[] { HomePage, DevicePage, DisplayPage, RenderPage, SettingsPage };
         for (int i = 0; i < _navItems.Length; i++)
             _navItems[i].ToolTip = Loc.T("Common.Shortcut", _navItems[i].Content, i + 1);
         SetHighlightedText(LanHintText, Loc.T("Device.LanHint"));
@@ -79,7 +79,6 @@ public partial class MainWindow : Window
         OrbGlow.Fill = _glowBrush;
 
         IpTextBox.Text = _app.Config.DeviceIp;
-        SmoothSwitch.IsChecked = _app.Config.SmoothTransitions;
         StartupSwitch.IsChecked = StartupManager.IsEnabled();
         MinimizedSwitch.IsChecked = _app.Config.StartMinimized;
         CloseToTraySwitch.IsChecked = _app.Config.CloseToTray;
@@ -96,9 +95,8 @@ public partial class MainWindow : Window
         AboutCard.Description = Loc.T("Settings.AboutDesc", AppVersion);
         ResetIpHint();
         ResetConnectionHint();
-        SyncBrightnessSegments();
+        SyncRender();
         SyncFpsSegments();
-        SyncColorModeSegments();
         SyncPauseState();
         BuildFixedColorControls();
         SyncMonitors();
@@ -212,6 +210,7 @@ public partial class MainWindow : Window
             Key.D2 or Key.NumPad2 => 1,
             Key.D3 or Key.NumPad3 => 2,
             Key.D4 or Key.NumPad4 => 3,
+            Key.D5 or Key.NumPad5 => 4,
             _ => -1
         };
         if (page >= 0)
@@ -239,17 +238,116 @@ public partial class MainWindow : Window
         SidebarPauseButton.ToolTip = Loc.T("Common.Shortcut", PauseButton.Content, "P");
     }
 
-    // ===== Intensité =====
+    // ===== Rendu (page Rendu et intensité de l'accueil) =====
 
-    private void BrightnessSegment_Checked(object sender, RoutedEventArgs e)
+    /// <summary>Un curseur du rendu : appliqué tout de suite à la lampe, enregistré un peu plus tard.</summary>
+    private void RenderSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_updatingUi)
+            return;
+        var render = _app.Render;
+        int value = (int)Math.Round(e.NewValue);
+        if (sender == IntensitySlider || sender == HomeIntensitySlider)
+            render = render with { Multiplier = value };
+        else if (sender == MinBrightnessSlider)   // le maximum suit s'il passe dessous
+            render = render with { MinBrightness = value, MaxBrightness = Math.Max(render.MaxBrightness, value) };
+        else if (sender == MaxBrightnessSlider)   // le minimum suit s'il passe dessus
+            render = render with { MaxBrightness = value, MinBrightness = Math.Min(render.MinBrightness, value) };
+        else if (sender == DominantSensitivitySlider)
+            render = render with { DominantSensitivity = value };
+        else if (sender == ColorSaturationSlider)
+            render = render with { Saturation = value };
+        else if (sender == GammaSlider)
+            render = render with { Gamma = Math.Round(e.NewValue, 2) };
+        else if (sender == WhiteRedSlider)
+            render = render with { WhiteRed = value };
+        else if (sender == WhiteGreenSlider)
+            render = render with { WhiteGreen = value };
+        else if (sender == WhiteBlueSlider)
+            render = render with { WhiteBlue = value };
+        else if (sender == SmoothingSlider)
+            render = render with { SmoothingMs = value };
+        else if (sender == SendThresholdSlider)
+            render = render with { SendThreshold = value };
+        else
+            return;
+        _app.SetRender(render);
+    }
+
+    private void RenderSwitch_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_updatingUi || sender is not CheckBox box)
+            return;
+        bool on = box.IsChecked == true;
+        var render = _app.Render;
+        if (box == FixedBrightnessSwitch)
+            render = render with { FixedBrightness = on };
+        else if (box == FullColorSwitch)
+            render = render with { FullColor = on };
+        else if (box == SmoothSwitch)
+            render = render with { Smooth = on };
+        else
+            return;
+        _app.SetRender(render, saveNow: true);
+    }
+
+    private void ColorModeSegment_Checked(object sender, RoutedEventArgs e)
     {
         if (_updatingUi || sender is not RadioButton { Tag: string tag })
             return;
-        _app.SetBrightnessLevel(int.Parse(tag, CultureInfo.InvariantCulture));
+        _app.SetRender(_app.Render with { ColorMode = AppController.ParseColorMode(tag) }, saveNow: true);
     }
 
-    internal void SyncBrightnessSegments() =>
-        CheckSegment(BrightnessSegments, _app.Config.BrightnessLevel.ToString(CultureInfo.InvariantCulture));
+    private void ResetRender_Click(object sender, RoutedEventArgs e) => _app.ResetRender();
+
+    /// <summary>Contrôles du rendu (page Rendu, intensité de l'accueil) depuis le rendu en cours.</summary>
+    internal void SyncRender()
+    {
+        var render = _app.Render;
+        var wasUpdating = _updatingUi;
+        _updatingUi = true;
+
+        string intensity = Loc.T("Display.PercentValue", render.Multiplier);
+        HomeIntensitySlider.Value = IntensitySlider.Value = render.Multiplier;
+        HomeIntensityText.Text = IntensityText.Text = intensity;
+        // Luminosité fixe : l'intensité ne sert plus (à l'accueil, le curseur seul est grisé et le texte dit pourquoi)
+        IntensityCard.IsEnabled = HomeIntensitySlider.IsEnabled = HomeIntensityText.IsEnabled = !render.FixedBrightness;
+        HomeIntensityCard.Description = render.FixedBrightness
+            ? Loc.T("Home.IntensityFixed", render.MaxBrightness)
+            : Loc.T("Home.IntensityDesc");
+        FixedBrightnessSwitch.IsChecked = render.FixedBrightness;
+        MinBrightnessSlider.Value = render.MinBrightness;
+        MinBrightnessText.Text = Loc.T("Display.PercentValue", render.MinBrightness);
+        MinBrightnessCard.IsEnabled = !render.FixedBrightness;
+        MaxBrightnessSlider.Value = render.MaxBrightness;
+        MaxBrightnessText.Text = Loc.T("Display.PercentValue", render.MaxBrightness);
+
+        CheckSegment(ColorModeSegments, RenderSettings.FormatColorMode(render.ColorMode));
+        DominantSensitivitySlider.Value = render.DominantSensitivity;
+        DominantSensitivityText.Text = render.DominantSensitivity.ToString(Loc.Culture);
+        DominantSensitivityCard.IsEnabled = render.ColorMode == ColorMode.Dominant;
+        ColorSaturationSlider.Value = render.Saturation;
+        ColorSaturationText.Text = Loc.T("Display.PercentValue", render.Saturation);
+        GammaSlider.Value = render.Gamma;
+        GammaText.Text = Loc.T("Render.GammaValue", render.Gamma);
+        FullColorSwitch.IsChecked = render.FullColor;
+        WhiteRedSlider.Value = render.WhiteRed;
+        WhiteRedText.Text = Loc.T("Display.PercentValue", render.WhiteRed);
+        WhiteGreenSlider.Value = render.WhiteGreen;
+        WhiteGreenText.Text = Loc.T("Display.PercentValue", render.WhiteGreen);
+        WhiteBlueSlider.Value = render.WhiteBlue;
+        WhiteBlueText.Text = Loc.T("Display.PercentValue", render.WhiteBlue);
+
+        SmoothSwitch.IsChecked = render.Smooth;
+        SmoothingSlider.Value = render.SmoothingMs;
+        SmoothingText.Text = Loc.T("Render.SecondsValue", render.SmoothingMs / 1000.0);
+        SmoothingCard.IsEnabled = render.Smooth;
+        SendThresholdSlider.Value = render.SendThreshold;
+        SendThresholdText.Text = render.SendThreshold.ToString(Loc.Culture);
+        ResetRenderButton.IsEnabled = render != RenderSettings.Default;
+
+        _updatingUi = wasUpdating;
+    }
 
     private void CheckSegment(Panel segments, string tag)
     {
@@ -994,25 +1092,6 @@ public partial class MainWindow : Window
     private void SyncFpsSegments() =>
         CheckSegment(FpsSegments, _app.Config.CaptureFpsAuto ? "0" : _app.Config.CaptureFps.ToString(CultureInfo.InvariantCulture));
 
-    private void ColorModeSegment_Checked(object sender, RoutedEventArgs e)
-    {
-        if (_updatingUi || sender is not RadioButton { Tag: string tag })
-            return;
-        _app.SetColorMode(AppController.ParseColorMode(tag));
-        UpdateSummaryTiles();
-    }
-
-    private void SyncColorModeSegments() =>
-        CheckSegment(ColorModeSegments, AppController.ParseColorMode(_app.Config.ColorMode) == ColorMode.Dominant ? "dominant" : "average");
-
-    private void SmoothSwitch_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_updatingUi)
-            return;
-        _app.SetSmoothTransitions(SmoothSwitch.IsChecked == true);
-        UpdateSummaryTiles();
-    }
-
     // ===== Lampe =====
 
     private static bool IsValidIPv4(string ip) =>
@@ -1434,7 +1513,6 @@ public partial class MainWindow : Window
         TileDisplayText.Text = _app.Monitors.Count == 0 && !_app.UsesFixedColor
             ? Loc.T("Status.NoMonitor")
             : _app.MonitorsLabel(followFocus: false);
-        string fps = _app.Config.CaptureFpsAuto ? Loc.T("Display.Auto") : Loc.T("Home.Fps", _app.Config.CaptureFps);
-        TileCaptureText.Text = _app.Config.SmoothTransitions ? Loc.T("Home.WithSmoothing", fps) : fps;
+        TileCaptureText.Text = _app.Config.CaptureFpsAuto ? Loc.T("Display.Auto") : Loc.T("Home.Fps", _app.Config.CaptureFps);
     }
 }

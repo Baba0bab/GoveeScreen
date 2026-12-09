@@ -38,8 +38,6 @@ public sealed class SyncEngine : IDisposable
     private const int FrameTimeoutMs = FullscreenCheckIntervalMs;  // écran statique : juste de quoi surveiller le plein écran
     private const int MinSendIntervalMs = 33;
     private const int AutoIntervalMs = MinSendIntervalMs;  // mode Auto : traiter plus vite qu'on n'envoie ne sert à rien
-    private const int ColorDeadband = 2;               // écart par canal en dessous duquel on n'envoie pas (invisible sur la lampe)
-    private const double SmoothingAlpha = 0.35;        // par tranche de 33 ms (corrigé du temps réel)
     private const int FallbackAfterMs = 2000;          // bascule en capture fenêtre après 2 s sans image exploitable
     private const int RetryAfterErrorMs = 1000;        // nouvel essai de capture d'un écran en erreur
     private const int FlushAfterMs = 40;               // image figée depuis 40 ms : on lit sa dernière miniature
@@ -117,9 +115,23 @@ public sealed class SyncEngine : IDisposable
     private volatile bool _idle;
     private uint _lastInputTick;
 
-    public int BrightnessLevel { get; set; } = 2;
-    public bool SmoothTransitions { get; set; } = true;
-    public ColorMode ColorMode { get; set; } = ColorMode.Average;
+    private volatile RenderSettings _render = RenderSettings.Default;
+    private volatile bool _renderChanged;              // rendu modifié : recalculer la couleur sans attendre une image
+
+    /// <summary>
+    /// Rendu (luminosité, couleur, lissage, seuils d'envoi), pris en compte tout de suite, même
+    /// sur une image figée.
+    /// </summary>
+    public RenderSettings Render
+    {
+        get => _render;
+        set
+        {
+            _render = value.Normalized();
+            _renderChanged = true;
+            _wake.Set();
+        }
+    }
 
     /// <summary>Cadence automatique (jusqu'à 30 FPS, le rythme d'envoi, quand l'image change).</summary>
     public bool AutoFps
@@ -403,7 +415,13 @@ public sealed class SyncEngine : IDisposable
             }
 
             // Passage au seul écran d'un plein écran (ou retour) : les écrans restants n'envoient
-            // pas forcément d'image, la couleur est recalculée avec leurs dernières mesures
+            // pas forcément d'image, la couleur est recalculée avec leurs dernières mesures.
+            // Rendu modifié : idem, pour qu'il s'applique aussi à une image figée.
+            if (_renderChanged)
+            {
+                _renderChanged = false;
+                recombine = true;
+            }
             if (!newFrame && !(recombine && screens.Any(s => s.HasStats)))
             {
                 // Écran statique, réveil (pause, écran) ou frame ignorée pour respecter la cadence
@@ -414,18 +432,20 @@ public sealed class SyncEngine : IDisposable
             recombine = false;
 
             measured.Clear();
-            bool dominant = ColorMode == ColorMode.Dominant;
+            var render = _render;
+            var thresholds = render.Dominant;
+            bool dominant = render.ColorMode == ColorMode.Dominant;
             foreach (var screen in screens)
             {
                 if (!screen.HasStats)
                     continue;
-                // Passage en mode dominante : un écran figé n'envoie plus d'image, on remesure sa
-                // dernière miniature pour avoir ses teintes
-                if (dominant && !screen.Stats.HasHues && screen.Capturer is { } capturer)
-                    FrameAnalyzer.Measure(screen.Buffer!, capturer.SmallWidth, capturer.SmallHeight, true, screen.Stats);
+                // Passage en mode dominante ou autre sensibilité : un écran figé n'envoie plus
+                // d'image, on remesure sa dernière miniature pour avoir ses teintes
+                if (dominant && !screen.Stats.HasHuesFor(thresholds) && screen.Capturer is { } capturer)
+                    FrameAnalyzer.Measure(screen.Buffer!, capturer.SmallWidth, capturer.SmallHeight, true, screen.Stats, thresholds);
                 measured.Add(screen.Stats);
             }
-            var color = FrameAnalyzer.Combine(measured, ColorMode, out var combinedAverage);
+            var color = FrameAnalyzer.Combine(measured, render.ColorMode, out var combinedAverage, thresholds);
 
             // Écran figé jugé sur la moyenne, quel que soit le mode de couleur
             if (CheckStaticScreen(combinedAverage))
@@ -438,8 +458,9 @@ public sealed class SyncEngine : IDisposable
     /// <summary>Mesure la miniature d'un écran (et surveille l'image noire d'un plein écran exclusif).</summary>
     private void Analyze(CapturedScreen screen, ScreenCapturer capturer)
     {
+        var render = _render;
         FrameAnalyzer.Measure(screen.Buffer!, capturer.SmallWidth, capturer.SmallHeight,
-            ColorMode == ColorMode.Dominant, screen.Stats);
+            render.ColorMode == ColorMode.Dominant, screen.Stats, render.Dominant);
         screen.HasStats = true;
 
         // Image entièrement noire : possible jeu plein écran que la capture ne voit pas
@@ -841,19 +862,16 @@ public sealed class SyncEngine : IDisposable
         return !_staticScreen.IsIdle;
     }
 
-    /// <summary>Couleur de l'image, à la luminosité de l'image multipliée par l'intensité choisie.</summary>
+    /// <summary>
+    /// Couleur de l'image corrigée (saturation, gamma, couleur pleine, balance des blancs), à la
+    /// luminosité de l'image multipliée par l'intensité puis bornée (ou à la luminosité fixe).
+    /// </summary>
     private void ProcessColor(FrameColor color)
     {
         _target = color;
-        double brightness = color.BrightnessPercent * BrightnessLevel switch
-        {
-            1 => 0.5,
-            3 => 2.0,
-            _ => 1.0
-        };
-        if (BrightnessLevel == 4)
-            brightness = 100;
-        SendSmoothed(color.R, color.G, color.B, Math.Clamp(brightness, 0, 100), EngineStatus.Active);
+        var render = _render;
+        var (r, g, b) = render.CorrectColor(color.R, color.G, color.B);
+        SendSmoothed(r, g, b, Math.Clamp(render.Brightness(color.BrightnessPercent), 0, 100), EngineStatus.Active);
     }
 
     /// <summary>
@@ -863,8 +881,9 @@ public sealed class SyncEngine : IDisposable
     /// </summary>
     private void SendSmoothed(double targetR, double targetG, double targetB, double targetBrightness, EngineStatus status)
     {
+        var render = _render;
         double r = targetR, g = targetG, b = targetB, brightness = targetBrightness;
-        if (SmoothTransitions)
+        if (render.Smooth)
         {
             if (!_emaInitialized)
             {
@@ -877,7 +896,7 @@ public sealed class SyncEngine : IDisposable
                 // Transition vers ou depuis la couleur fixe : on repart d'un pas d'une image (le lissage
                 // était au repos, l'écart de temps ferait toute la transition d'un coup).
                 double dt = _emaRestart ? MinSendIntervalMs : Math.Clamp(Pacing.ElapsedMs(_lastEmaTimestamp), 1, 500);
-                double alpha = 1 - Math.Pow(1 - SmoothingAlpha, dt / 33.0);
+                double alpha = render.SmoothingAlpha(dt);
                 _emaR += alpha * (r - _emaR);
                 _emaG += alpha * (g - _emaG);
                 _emaB += alpha * (b - _emaB);
@@ -892,17 +911,18 @@ public sealed class SyncEngine : IDisposable
 
         // Limitation de débit + envoi uniquement sur changement perceptible : les écarts
         // de 1/255 (fin de lissage, bruit d'encodage vidéo) ne valent pas un paquet
+        int deadband = render.ColorThreshold;
         bool colorChanged =
-            Math.Abs(final.Item1 - _lastSentColor.r) >= ColorDeadband ||
-            Math.Abs(final.Item2 - _lastSentColor.g) >= ColorDeadband ||
-            Math.Abs(final.Item3 - _lastSentColor.b) >= ColorDeadband;
-        bool brightnessChanged = Math.Abs(brightness - _lastSentBrightness) > 1;
+            Math.Abs(final.Item1 - _lastSentColor.r) >= deadband ||
+            Math.Abs(final.Item2 - _lastSentColor.g) >= deadband ||
+            Math.Abs(final.Item3 - _lastSentColor.b) >= deadband;
+        bool brightnessChanged = Math.Abs(brightness - _lastSentBrightness) > render.BrightnessThreshold;
         if (_forceSend)
             colorChanged = brightnessChanged = true;
         bool wanted = colorChanged || brightnessChanged;
         bool sent = wanted && Pacing.IsDue(_lastSend, MinSendIntervalMs);
         // Fini quand le lissage a rejoint la cible et que rien ne reste à envoyer (envoi limité à 30/s)
-        bool smoothed = !SmoothTransitions ||
+        bool smoothed = !render.Smooth ||
             (Math.Abs(_emaR - targetR) < 0.5 && Math.Abs(_emaG - targetG) < 0.5 && Math.Abs(_emaB - targetB) < 0.5 &&
              Math.Abs(_emaBrightness - targetBrightness) < 0.5);
         _settling = !smoothed || (wanted && !sent);

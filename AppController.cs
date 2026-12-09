@@ -60,9 +60,7 @@ public sealed class AppController : IDisposable
         Govee = new GoveeClient(Config.DeviceIp);
         Engine = new SyncEngine(Govee)
         {
-            BrightnessLevel = Config.BrightnessLevel,
-            SmoothTransitions = Config.SmoothTransitions,
-            ColorMode = ParseColorMode(Config.ColorMode),
+            Render = RenderSettings.FromConfig(Config),
             TargetFps = Config.CaptureFps,
             AutoFps = Config.CaptureFpsAuto,
             StaticScreenTimeout = StaticScreenTimeout(Config),
@@ -97,9 +95,9 @@ public sealed class AppController : IDisposable
                 _ = Updater.CheckAndDownloadAsync();
         };
 
-        _fixedColorSave.Tick += (_, _) =>
+        _deferredSave.Tick += (_, _) =>
         {
-            _fixedColorSave.Stop();
+            _deferredSave.Stop();
             Config.Save();
         };
 
@@ -152,9 +150,9 @@ public sealed class AppController : IDisposable
             Application.Current.MainWindow = null;
         _window = null;
         _windowVisible = false;
-        if (_fixedColorSave.IsEnabled)
+        if (_deferredSave.IsEnabled)
         {
-            _fixedColorSave.Stop();
+            _deferredSave.Stop();
             Config.Save();
         }
         bool toTray = _closingToTray || Config.CloseToTray;
@@ -193,6 +191,11 @@ public sealed class AppController : IDisposable
             return;
         _exiting = true;
         _appUpdateTimer.Stop();
+        if (_deferredSave.IsEnabled)
+        {
+            _deferredSave.Stop();
+            Config.Save();
+        }
         // Mise à jour téléchargée : installée en silence une fois l'application fermée
         if (!_installScheduled && Config.AppUpdateAutoInstall && Updater.State == AppUpdateState.Ready)
             _installScheduled = Updater.ScheduleInstall(restart: false);
@@ -285,14 +288,41 @@ public sealed class AppController : IDisposable
         SetStatus(paused ? EngineStatus.Paused : EngineStatus.Active);
     }
 
-    public void SetBrightnessLevel(int level)
+    /// <summary>Raccourci d'intensité du menu de l'icône : 1 = 50 %, 2 = 100 %, 3 = 200 %, 4 = Max (luminosité fixe).</summary>
+    public void SetBrightnessLevel(int level) => SetRender(Render.WithPreset(Math.Clamp(level, 1, 4)), saveNow: true);
+
+    // ===== Rendu =====
+
+    /// <summary>Rendu en cours (luminosité, couleur, lissage, seuils d'envoi).</summary>
+    public RenderSettings Render => Engine.Render;
+
+    /// <summary>
+    /// Applique un rendu tout de suite à la lampe ; enregistré un peu plus tard (une seule fois
+    /// pour tout un glissement de curseur), ou aussitôt avec <paramref name="saveNow"/>.
+    /// </summary>
+    public void SetRender(RenderSettings render, bool saveNow = false)
     {
-        level = Math.Clamp(level, 1, 4);
-        Engine.BrightnessLevel = level;
-        Config.BrightnessLevel = level;
-        Config.Save();
-        _window?.SyncBrightnessSegments();
+        render = render.Normalized();
+        if (render != Engine.Render)
+        {
+            Engine.Render = render;
+            render.WriteTo(Config);
+        }
+        if (saveNow)
+        {
+            _deferredSave.Stop();
+            Config.Save();
+        }
+        else
+        {
+            _deferredSave.Stop();
+            _deferredSave.Start();
+        }
+        _window?.SyncRender();
     }
+
+    /// <summary>Rendu d'origine (les valeurs par défaut), enregistré aussitôt.</summary>
+    public void ResetRender() => SetRender(RenderSettings.Default, saveNow: true);
 
     // ===== Verrouillage de la session =====
 
@@ -440,13 +470,14 @@ public sealed class AppController : IDisposable
     {
         if (UsesFixedColor)
             Engine.SetFixedColor(FixedColor);
-        _fixedColorSave.Stop();
-        _fixedColorSave.Start();
+        _deferredSave.Stop();
+        _deferredSave.Start();
         _window?.SyncFixedColor();
         SetStatus(Status);
     }
 
-    private readonly DispatcherTimer _fixedColorSave = new() { Interval = TimeSpan.FromMilliseconds(600) };
+    /// <summary>Enregistrement différé des réglages à curseur (couleur fixe, rendu).</summary>
+    private readonly DispatcherTimer _deferredSave = new() { Interval = TimeSpan.FromMilliseconds(600) };
 
     /// <summary>Description courte de la couleur fixe : « Éteinte », « #FF7A1A · 80 % », « Blanc 2700 K · 80 % ».</summary>
     public static string FixedColorDetail(FixedColor color) => color.Mode switch
@@ -582,22 +613,7 @@ public sealed class AppController : IDisposable
     private static TimeSpan? StaticScreenTimeout(AppConfig config) =>
         config.StaticScreenOff ? TimeSpan.FromMinutes(Math.Clamp(config.StaticScreenOffMinutes, 1, 24 * 60)) : null;
 
-    public void SetSmoothTransitions(bool smooth)
-    {
-        Engine.SmoothTransitions = smooth;
-        Config.SmoothTransitions = smooth;
-        Config.Save();
-    }
-
-    public void SetColorMode(ColorMode mode)
-    {
-        Engine.ColorMode = mode;
-        Config.ColorMode = mode == ColorMode.Dominant ? "dominant" : "average";
-        Config.Save();
-    }
-
-    public static ColorMode ParseColorMode(string? value) =>
-        value == "dominant" ? ColorMode.Dominant : ColorMode.Average;
+    public static ColorMode ParseColorMode(string? value) => RenderSettings.ParseColorMode(value);
 
     // ===== Lampe =====
 
@@ -690,6 +706,6 @@ public sealed class AppController : IDisposable
     });
 
     private TrayState GetTrayState() =>
-        new(StatusTitle(Status), Engine.IsPaused, Engine.BrightnessLevel, Monitors, SelectedMonitors,
+        new(StatusTitle(Status), Engine.IsPaused, Render.Preset ?? 0, Monitors, SelectedMonitors,
             UsesFixedColor, Updater.State == AppUpdateState.Ready ? Updater.AvailableVersion : null);
 }

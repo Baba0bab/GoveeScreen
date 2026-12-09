@@ -37,14 +37,14 @@ GoveeScreen reads the color of your screen and sends it to a Govee light over yo
 - **Several displays**: the lamp follows one display or the combined colors of several (each counts the same), with the monitors' real model names.
 - **Full screen first**: optionally, when a game or a video is in full screen, the lamp follows only its display; with several full-screen apps, the one used last wins, or the app type (game, video, other) or a display order you choose.
 - **Fixed color**: instead of the screen, the lamp can keep a color of your choice (ready-made, custom or a white from warm to cool, with its own brightness) or stay off. Combined with *full screen first*, the lamp lights up only for games and videos in full screen, then goes back to the fixed color.
-- **Intensity**: 50 %, 100 %, 200 % or *Max* brightness multiplier.
+- **Rendering**: intensity from 10 % to 400 % with a minimum and a maximum brightness, or a fixed brightness; color correction (saturation, gamma, full color, white balance); transition duration and send threshold. The defaults keep the screen's colors as they are.
 - **Session lock**: optionally pause and turn the lamp off when you lock Windows, and turn it back on as soon as the lock screen lights up.
 - **Idle screen**: optionally turn the lamp off when the picture has not changed and nobody has touched the keyboard or mouse for a while (10 minutes by default); it turns back on at the next change.
 - **System tray**: pause, intensity and display from the tray menu without opening the window. Hidden, the window is destroyed and the app uses about 70 MB.
 - **Start with Windows**, optionally hidden in the tray.
 - **Automatic updates** from GitHub Releases: small delta downloads, installed when you close the app.
 - **Languages**: English, French, German and Spanish, following the Windows display language by default.
-- Keyboard shortcuts: `Ctrl+1` … `Ctrl+4` to switch pages, `Ctrl+P` to pause / resume.
+- Keyboard shortcuts: `Ctrl+1` … `Ctrl+5` to switch pages, `Ctrl+P` to pause / resume.
 
 | Lamp | Display | Settings |
 |---|---|---|
@@ -123,7 +123,8 @@ Releases are published by GitHub Actions when a version tag is pushed, see [docs
 ├─ Program.cs             entry point (installer / updater hooks, then WPF)
 ├─ Core/                  capture, analysis, lamp protocol, configuration (no UI)
 │  ├─ ScreenCapturer.cs   GPU capture (Windows.Graphics.Capture + Direct3D 11), shader downscale
-│  ├─ FrameAnalyzer.cs    black bars, average color, Rec. 709 brightness
+│  ├─ FrameAnalyzer.cs    black bars, average or dominant color, Rec. 709 brightness
+│  ├─ RenderSettings.cs   rendering: brightness, color correction, smoothing, send thresholds
 │  ├─ SyncEngine.cs       capture → analysis → send loop (max 30 messages/s, only on change)
 │  ├─ FixedColor.cs       fixed color (color, white or off) and display / fixed color selection
 │  ├─ StaticScreenDetector.cs  still screen + no input → lamp off until the next change
@@ -136,7 +137,7 @@ Releases are published by GitHub Actions when a version tag is pushed, see [docs
 ├─ Localization/         interface texts: en.json (reference), fr.json, de.json, es.json
 ├─ Themes/Theme.xaml      colors and control styles
 ├─ AppController.cs       app lifecycle: config, lamp, engine, tray, window
-├─ MainWindow.xaml        Home, Lamp, Display and Settings pages
+├─ MainWindow.xaml        Home, Lamp, Display, Rendering and Settings pages
 ├─ scripts/pack.ps1       installer and update packages (Velopack)
 └─ Tests/                 xUnit tests
 ```

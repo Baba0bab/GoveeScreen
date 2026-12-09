@@ -35,10 +35,34 @@ public class AppConfig
     public List<string>? FullscreenScreenOrder { get; set; }
     /// <summary>Type forcé par application : nom de l'exe en minuscules ("discord.exe") → "game", "video" ou "other".</summary>
     public Dictionary<string, string>? AppCategories { get; set; }
-    public int BrightnessLevel { get; set; } = 2; // 1=50%, 2=100%, 3=200%, 4=Max
+    /// <summary>
+    /// Palier d'intensité des versions d'avant la page Rendu (1=50%, 2=100%, 3=200%, 4=Max) : toujours
+    /// écrit (palier le plus proche), et lu tant que BrightnessMultiplier et BrightnessFixed sont absents.
+    /// </summary>
+    public int BrightnessLevel { get; set; } = 2;
     public bool StartMinimized { get; set; }
     public bool SmoothTransitions { get; set; } = true;
     public string ColorMode { get; set; } = "average"; // "average" (moyenne) ou "dominant" ; valeur inconnue = moyenne
+
+    // ===== Rendu (page Rendu, voir RenderSettings) : valeurs par défaut = rendu d'avant ces réglages =====
+    /// <summary>Intensité en % de la luminosité de l'image (10–400) ; null = déduite de BrightnessLevel.</summary>
+    public int? BrightnessMultiplier { get; set; }
+    /// <summary>Luminosité fixe (à BrightnessMax) ; null = BrightnessLevel 4 (Max).</summary>
+    public bool? BrightnessFixed { get; set; }
+    public int BrightnessMin { get; set; }
+    public int BrightnessMax { get; set; } = 100;
+    /// <summary>Sensibilité de la couleur dominante (0–100, 50 = seuils d'origine).</summary>
+    public int DominantSensitivity { get; set; } = RenderSettings.DefaultDominantSensitivity;
+    public int ColorSaturation { get; set; } = 100;
+    public double ColorGamma { get; set; } = 1.0;
+    public bool ColorFull { get; set; }
+    public int WhiteBalanceRed { get; set; } = 100;
+    public int WhiteBalanceGreen { get; set; } = 100;
+    public int WhiteBalanceBlue { get; set; } = 100;
+    /// <summary>Durée du lissage : 95 % de la transition en ce nombre de millisecondes.</summary>
+    public int SmoothingMs { get; set; } = RenderSettings.DefaultSmoothingMs;
+    /// <summary>Précision des envois (1–10) : écart minimal avant d'envoyer une couleur.</summary>
+    public int SendThreshold { get; set; } = RenderSettings.DefaultSendThreshold;
     public int CaptureFps { get; set; } = 30;
     public bool CaptureFpsAuto { get; set; } = true;
     public string? DeviceModel { get; set; }   // SKU renvoyé par la découverte (ex. "H6008"), affichage seulement

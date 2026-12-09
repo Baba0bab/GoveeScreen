@@ -12,6 +12,17 @@
         UseLayoutRounding="True"
         WindowStartupLocation="CenterScreen">
 
+    <Window.Resources>
+        <!-- Valeur d'un curseur : grisée avec sa carte (la carte ne grise que son titre et sa description) -->
+        <Style x:Key="SliderValue" TargetType="TextBlock">
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.45"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+
     <Grid>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto"/>
@@ -63,6 +74,8 @@
                                  Tag="&#xEA80;" Content="{ui:Tr Nav.Device}" Checked="Nav_Checked"/>
                     <RadioButton x:Name="NavDisplay" Style="{StaticResource NavItem}"
                                  Tag="&#xE7F4;" Content="{ui:Tr Nav.Display}" Checked="Nav_Checked"/>
+                    <RadioButton x:Name="NavRender" Style="{StaticResource NavItem}"
+                                 Tag="&#xE790;" Content="{ui:Tr Nav.Render}" Checked="Nav_Checked"/>
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -138,20 +151,17 @@
                         </Border>
 
                         <TextBlock Text="{ui:Tr Home.Rendering}" Style="{StaticResource SectionHeader}"/>
-                        <ui:SettingCard Icon="&#xE706;" Header="{ui:Tr Home.Intensity}"
+                        <!-- Intensité : la même que sur la page Rendu (le reste du rendu y est réglé) -->
+                        <ui:SettingCard x:Name="HomeIntensityCard" Icon="&#xE706;" Header="{ui:Tr Home.Intensity}"
                                         Description="{ui:Tr Home.IntensityDesc}">
-                            <Border Style="{StaticResource SegmentedHost}">
-                                <StackPanel x:Name="BrightnessSegments" Orientation="Horizontal">
-                                    <RadioButton Style="{StaticResource Segment}" GroupName="Brightness" Tag="1"
-                                                 Content="{ui:Tr Brightness.Level1}" Checked="BrightnessSegment_Checked"/>
-                                    <RadioButton Style="{StaticResource Segment}" GroupName="Brightness" Tag="2"
-                                                 Content="{ui:Tr Brightness.Level2}" Checked="BrightnessSegment_Checked"/>
-                                    <RadioButton Style="{StaticResource Segment}" GroupName="Brightness" Tag="3"
-                                                 Content="{ui:Tr Brightness.Level3}" Checked="BrightnessSegment_Checked"/>
-                                    <RadioButton Style="{StaticResource Segment}" GroupName="Brightness" Tag="4"
-                                                 Content="{ui:Tr Brightness.Level4}" Checked="BrightnessSegment_Checked"/>
-                                </StackPanel>
-                            </Border>
+                            <StackPanel Orientation="Horizontal">
+                                <Slider x:Name="HomeIntensitySlider" Style="{StaticResource ValueSlider}" Width="200"
+                                        Minimum="10" Maximum="400" SmallChange="5" LargeChange="25"
+                                        TickFrequency="5" IsSnapToTickEnabled="True"
+                                        AutomationProperties.Name="{ui:Tr Home.Intensity}"
+                                        ValueChanged="RenderSlider_ValueChanged"/>
+                                <TextBlock x:Name="HomeIntensityText" Style="{StaticResource SliderValue}" MinWidth="72" TextAlignment="Right" VerticalAlignment="Center"/>
+                            </StackPanel>
                         </ui:SettingCard>
                         <!-- Choix des écrans en un clic : un bouton à bascule par écran, remplis dans le code
                              (lien vers la page Écran au-delà de MaxMonitorSegments écrans), masqué sans écran -->
@@ -509,6 +519,56 @@
                                 </StackPanel>
                             </Border>
                         </ui:SettingCard>
+                    </StackPanel>
+
+                    <!-- ========== Rendu ========== -->
+                    <StackPanel x:Name="RenderPage" Visibility="Collapsed">
+                        <TextBlock Text="{ui:Tr Nav.Render}" Style="{StaticResource PageTitle}"/>
+                        <TextBlock Text="{ui:Tr Render.Subtitle}"
+                                   Style="{StaticResource PageSubtitle}"/>
+
+                        <TextBlock Text="{ui:Tr Render.Brightness}" Style="{StaticResource SectionHeader}" Margin="2,0,0,8"/>
+                        <ui:SettingCard x:Name="IntensityCard" Icon="&#xE706;" Header="{ui:Tr Home.Intensity}"
+                                        Description="{ui:Tr Render.IntensityDesc}">
+                            <StackPanel Orientation="Horizontal">
+                                <Slider x:Name="IntensitySlider" Style="{StaticResource ValueSlider}" Width="200"
+                                        Minimum="10" Maximum="400" SmallChange="5" LargeChange="25"
+                                        TickFrequency="5" IsSnapToTickEnabled="True"
+                                        AutomationProperties.Name="{ui:Tr Home.Intensity}"
+                                        ValueChanged="RenderSlider_ValueChanged"/>
+                                <TextBlock x:Name="IntensityText" Style="{StaticResource SliderValue}" MinWidth="72" TextAlignment="Right" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </ui:SettingCard>
+                        <ui:SettingCard Header="{ui:Tr Render.FixedBrightness}" Margin="38,0,0,4"
+                                        Description="{ui:Tr Render.FixedBrightnessDesc}">
+                            <CheckBox x:Name="FixedBrightnessSwitch" Style="{StaticResource Switch}"
+                                      AutomationProperties.Name="{ui:Tr Render.FixedBrightness}"
+                                      Checked="RenderSwitch_Changed" Unchecked="RenderSwitch_Changed"/>
+                        </ui:SettingCard>
+                        <ui:SettingCard x:Name="MinBrightnessCard" Header="{ui:Tr Render.MinBrightness}" Margin="38,0,0,4"
+                                        Description="{ui:Tr Render.MinBrightnessDesc}">
+                            <StackPanel Orientation="Horizontal">
+                                <Slider x:Name="MinBrightnessSlider" Style="{StaticResource ValueSlider}" Width="200"
+                                        Minimum="0" Maximum="100" SmallChange="1" LargeChange="10"
+                                        TickFrequency="1" IsSnapToTickEnabled="True"
+                                        AutomationProperties.Name="{ui:Tr Render.MinBrightness}"
+                                        ValueChanged="RenderSlider_ValueChanged"/>
+                                <TextBlock x:Name="MinBrightnessText" Style="{StaticResource SliderValue}" MinWidth="72" TextAlignment="Right" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </ui:SettingCard>
+                        <ui:SettingCard Header="{ui:Tr Render.MaxBrightness}" Margin="38,0,0,4"
+                                        Description="{ui:Tr Render.MaxBrightnessDesc}">
+                            <StackPanel Orientation="Horizontal">
+                                <Slider x:Name="MaxBrightnessSlider" Style="{StaticResource ValueSlider}" Width="200"
+                                        Minimum="1" Maximum="100" SmallChange="1" LargeChange="10"
+                                        TickFrequency="1" IsSnapToTickEnabled="True"
+                                        AutomationProperties.Name="{ui:Tr Render.MaxBrightness}"
+                                        ValueChanged="RenderSlider_ValueChanged"/>
+                                <TextBlock x:Name="MaxBrightnessText" Style="{StaticResource SliderValue}" MinWidth="72" TextAlignment="Right" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </ui:SettingCard>
+
+                        <TextBlock Text="{ui:Tr Render.Color}" Style="{StaticResource SectionHeader}" Margin="2,16,0,8"/>
                         <ui:SettingCard Icon="&#xE771;" Header="{ui:Tr Display.ColorMode}"
                                         Description="{ui:Tr Display.ColorModeDesc}">
                             <Border Style="{StaticResource SegmentedHost}">
@@ -520,10 +580,122 @@
                                 </StackPanel>
                             </Border>
                         </ui:SettingCard>
-                        <ui:SettingCard Icon="&#xE790;" Header="{ui:Tr Display.Smooth}"
+                        <ui:SettingCard x:Name="DominantSensitivityCard" Header="{ui:Tr Render.DominantSensitivity}" Margin="38,0,0,4"
+                                        Description="{ui:Tr Render.DominantSensitivityDesc}">
+                            <StackPanel Orientation="Horizontal">
+                                <Slider x:Name="DominantSensitivitySlider" Style="{StaticResource ValueSlider}" Width="200"
+                                        Minimum="0" Maximum="100" SmallChange="5" LargeChange="25"
+                                        TickFrequency="5" IsSnapToTickEnabled="True"
+                                        AutomationProperties.Name="{ui:Tr Render.DominantSensitivity}"
+                                        ValueChanged="RenderSlider_ValueChanged"/>
+                                <TextBlock x:Name="DominantSensitivityText" Style="{StaticResource SliderValue}" MinWidth="72" TextAlignment="Right" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </ui:SettingCard>
+                        <ui:SettingCard Icon="&#xEA61;" Header="{ui:Tr Render.Saturation}"
+                                        Description="{ui:Tr Render.SaturationDesc}">
+                            <StackPanel Orientation="Horizontal">
+                                <Slider x:Name="ColorSaturationSlider" Style="{StaticResource ValueSlider}" Width="200"
+                                        Minimum="0" Maximum="200" SmallChange="5" LargeChange="25"
+                                        TickFrequency="5" IsSnapToTickEnabled="True"
+                                        AutomationProperties.Name="{ui:Tr Render.Saturation}"
+                                        ValueChanged="RenderSlider_ValueChanged"/>
+                                <TextBlock x:Name="ColorSaturationText" Style="{StaticResource SliderValue}" MinWidth="72" TextAlignment="Right" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </ui:SettingCard>
+                        <ui:SettingCard Icon="&#xE9D2;" Header="{ui:Tr Render.Gamma}"
+                                        Description="{ui:Tr Render.GammaDesc}">
+                            <StackPanel Orientation="Horizontal">
+                                <Slider x:Name="GammaSlider" Style="{StaticResource ValueSlider}" Width="200"
+                                        Minimum="0.5" Maximum="3" SmallChange="0.05" LargeChange="0.25"
+                                        TickFrequency="0.05" IsSnapToTickEnabled="True"
+                                        AutomationProperties.Name="{ui:Tr Render.Gamma}"
+                                        ValueChanged="RenderSlider_ValueChanged"/>
+                                <TextBlock x:Name="GammaText" Style="{StaticResource SliderValue}" MinWidth="72" TextAlignment="Right" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </ui:SettingCard>
+                        <ui:SettingCard Icon="&#xF4A5;" Header="{ui:Tr Render.FullColor}"
+                                        Description="{ui:Tr Render.FullColorDesc}">
+                            <CheckBox x:Name="FullColorSwitch" Style="{StaticResource Switch}"
+                                      AutomationProperties.Name="{ui:Tr Render.FullColor}"
+                                      Checked="RenderSwitch_Changed" Unchecked="RenderSwitch_Changed"/>
+                        </ui:SettingCard>
+                        <!-- Balance des blancs : gain de chaque composante, propre à la lampe -->
+                        <ui:SettingCard Icon="&#xE9CA;" Header="{ui:Tr Render.WhiteBalance}"
+                                        Description="{ui:Tr Render.WhiteBalanceDesc}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="{ui:Tr Color.Red}" Style="{StaticResource Caption}" FontSize="13"
+                                           VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                <Slider x:Name="WhiteRedSlider" Grid.Column="1" Style="{StaticResource ValueSlider}" Width="200"
+                                        Minimum="0" Maximum="100" SmallChange="1" LargeChange="10"
+                                        TickFrequency="1" IsSnapToTickEnabled="True"
+                                        AutomationProperties.Name="{ui:Tr Render.WhiteBalanceRed}"
+                                        ValueChanged="RenderSlider_ValueChanged"/>
+                                <TextBlock x:Name="WhiteRedText" Style="{StaticResource SliderValue}" Grid.Column="2" MinWidth="72" TextAlignment="Right" VerticalAlignment="Center"/>
+                                <TextBlock Grid.Row="1" Text="{ui:Tr Color.Green}" Style="{StaticResource Caption}" FontSize="13"
+                                           VerticalAlignment="Center" Margin="0,4,12,0"/>
+                                <Slider x:Name="WhiteGreenSlider" Grid.Row="1" Grid.Column="1" Style="{StaticResource ValueSlider}" Width="200"
+                                        Margin="0,4,0,0" Minimum="0" Maximum="100" SmallChange="1" LargeChange="10"
+                                        TickFrequency="1" IsSnapToTickEnabled="True"
+                                        AutomationProperties.Name="{ui:Tr Render.WhiteBalanceGreen}"
+                                        ValueChanged="RenderSlider_ValueChanged"/>
+                                <TextBlock x:Name="WhiteGreenText" Style="{StaticResource SliderValue}" Grid.Row="1" Grid.Column="2" MinWidth="72" Margin="0,4,0,0"
+                                           TextAlignment="Right" VerticalAlignment="Center"/>
+                                <TextBlock Grid.Row="2" Text="{ui:Tr Color.Blue}" Style="{StaticResource Caption}" FontSize="13"
+                                           VerticalAlignment="Center" Margin="0,4,12,0"/>
+                                <Slider x:Name="WhiteBlueSlider" Grid.Row="2" Grid.Column="1" Style="{StaticResource ValueSlider}" Width="200"
+                                        Margin="0,4,0,0" Minimum="0" Maximum="100" SmallChange="1" LargeChange="10"
+                                        TickFrequency="1" IsSnapToTickEnabled="True"
+                                        AutomationProperties.Name="{ui:Tr Render.WhiteBalanceBlue}"
+                                        ValueChanged="RenderSlider_ValueChanged"/>
+                                <TextBlock x:Name="WhiteBlueText" Style="{StaticResource SliderValue}" Grid.Row="2" Grid.Column="2" MinWidth="72" Margin="0,4,0,0"
+                                           TextAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                        </ui:SettingCard>
+
+                        <TextBlock Text="{ui:Tr Render.Transitions}" Style="{StaticResource SectionHeader}" Margin="2,16,0,8"/>
+                        <ui:SettingCard Icon="&#xE916;" Header="{ui:Tr Display.Smooth}"
                                         Description="{ui:Tr Display.SmoothDesc}">
                             <CheckBox x:Name="SmoothSwitch" Style="{StaticResource Switch}"
-                                      Checked="SmoothSwitch_Changed" Unchecked="SmoothSwitch_Changed"/>
+                                      AutomationProperties.Name="{ui:Tr Display.Smooth}"
+                                      Checked="RenderSwitch_Changed" Unchecked="RenderSwitch_Changed"/>
+                        </ui:SettingCard>
+                        <ui:SettingCard x:Name="SmoothingCard" Header="{ui:Tr Render.SmoothingDuration}" Margin="38,0,0,4"
+                                        Description="{ui:Tr Render.SmoothingDurationDesc}">
+                            <StackPanel Orientation="Horizontal">
+                                <Slider x:Name="SmoothingSlider" Style="{StaticResource ValueSlider}" Width="200"
+                                        Minimum="50" Maximum="2000" SmallChange="10" LargeChange="100"
+                                        TickFrequency="10" IsSnapToTickEnabled="True"
+                                        AutomationProperties.Name="{ui:Tr Render.SmoothingDuration}"
+                                        ValueChanged="RenderSlider_ValueChanged"/>
+                                <TextBlock x:Name="SmoothingText" Style="{StaticResource SliderValue}" MinWidth="72" TextAlignment="Right" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </ui:SettingCard>
+                        <ui:SettingCard Icon="&#xE9E9;" Header="{ui:Tr Render.SendThreshold}"
+                                        Description="{ui:Tr Render.SendThresholdDesc}">
+                            <StackPanel Orientation="Horizontal">
+                                <Slider x:Name="SendThresholdSlider" Style="{StaticResource ValueSlider}" Width="200"
+                                        Minimum="1" Maximum="10" SmallChange="1" LargeChange="1"
+                                        TickFrequency="1" IsSnapToTickEnabled="True"
+                                        AutomationProperties.Name="{ui:Tr Render.SendThreshold}"
+                                        ValueChanged="RenderSlider_ValueChanged"/>
+                                <TextBlock x:Name="SendThresholdText" Style="{StaticResource SliderValue}" MinWidth="72" TextAlignment="Right" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </ui:SettingCard>
+
+                        <ui:SettingCard Icon="&#xE7A7;" Header="{ui:Tr Render.Reset}" Margin="0,16,0,4"
+                                        Description="{ui:Tr Render.ResetDesc}">
+                            <Button x:Name="ResetRenderButton" Content="{ui:Tr Render.ResetButton}" MinWidth="90"
+                                    Click="ResetRender_Click"/>
                         </ui:SettingCard>
                     </StackPanel>
 

@@ -5,6 +5,7 @@ using GoveeScreenV2.Core;
 namespace GoveeScreenV2.UI;
 
 /// <summary>État reflété par le menu de la zone de notification, relu à chaque ouverture.</summary>
+/// <param name="BrightnessLevel">Raccourci d'intensité en cours (1 à 4), 0 pour une intensité réglée sur la page Rendu.</param>
 /// <param name="UpdateVersion">Version téléchargée et prête à installer, sinon null.</param>
 /// <param name="FixedColor">La couleur fixe remplace les écrans.</param>
 public record TrayState(string Status, bool IsPaused, int BrightnessLevel,
@@ -19,7 +20,7 @@ public record TrayState(string Status, bool IsPaused, int BrightnessLevel,
 /// </summary>
 public sealed class TrayIcon : IDisposable
 {
-    /// <summary>Niveaux d'intensité du sous-menu (1 = 50 %, 4 = Max).</summary>
+    /// <summary>Raccourcis d'intensité du sous-menu (1 = 50 %, 2 = 100 %, 3 = 200 %, 4 = Max : luminosité fixe).</summary>
     private static readonly int[] BrightnessLevels = { 1, 2, 3, 4 };
 
     // ===== Interop : icône, fenêtre de messages, menu =====

@@ -10,6 +10,34 @@ public enum ColorMode
 }
 
 /// <summary>
+/// Seuils de la couleur dominante. Un pixel a une teinte si l'écart entre ses composantes atteint
+/// <paramref name="MinChroma"/> et sa composante la plus forte <paramref name="MinValue"/> (sur 255).
+/// Entre <paramref name="MinColorShare"/> et <paramref name="FullColorShare"/> de pixels colorés, la
+/// couleur glisse de la moyenne vers la teinte dominante.
+/// </summary>
+public readonly record struct DominantThresholds(int MinChroma, int MinValue, double MinColorShare, double FullColorShare)
+{
+    public static readonly DominantThresholds Default = new(32, 40, 0.02, 0.15);
+
+    /// <summary>
+    /// Seuils d'une sensibilité de 0 à 100 : 50 donne <see cref="Default"/>. Chaque tranche de 25 en
+    /// plus divise par deux les parts de pixels colorés nécessaires (la teinte dominante l'emporte
+    /// plus tôt) et abaisse les seuils d'un pixel d'un facteur √2 (des pixels plus pâles ou plus
+    /// sombres comptent) ; en moins, l'inverse.
+    /// </summary>
+    public static DominantThresholds FromSensitivity(int sensitivity)
+    {
+        double factor = Math.Pow(2, (50 - Math.Clamp(sensitivity, 0, 100)) / 25.0);
+        double pixel = Math.Sqrt(factor);
+        return new DominantThresholds(
+            (int)Math.Round(Default.MinChroma * pixel),
+            (int)Math.Round(Default.MinValue * pixel),
+            Default.MinColorShare * factor,
+            Math.Min(Default.FullColorShare * factor, 1));
+    }
+}
+
+/// <summary>
 /// Mesures d'une miniature (un écran), combinables entre écrans par <see cref="FrameAnalyzer.Combine"/>.
 /// Réutilisable d'une frame à l'autre : aucune allocation par frame.
 /// </summary>
@@ -25,6 +53,7 @@ public sealed class FrameStats
     internal long Pixels;                         // pixels de la zone utile, 0 = image entièrement noire
     internal long Colorful;                       // pixels assez vifs pour avoir une teinte
     internal bool HasHues;                        // histogramme rempli (mode dominante)
+    internal DominantThresholds Thresholds;       // seuils d'un pixel coloré utilisés pour l'histogramme
     internal readonly double[] Weight = new double[HueBins];
     internal readonly double[] SumR = new double[HueBins];
     internal readonly double[] SumG = new double[HueBins];
@@ -32,6 +61,10 @@ public sealed class FrameStats
 
     /// <summary>Couleur moyenne de cet écran seul (écran noir, écran figé).</summary>
     public FrameColor Average => FrameAnalyzer.ToColor(R, G, B);
+
+    /// <summary>Histogramme des teintes mesuré avec ces seuils (sinon il faut remesurer la miniature).</summary>
+    internal bool HasHuesFor(DominantThresholds thresholds) =>
+        HasHues && Thresholds.MinChroma == thresholds.MinChroma && Thresholds.MinValue == thresholds.MinValue;
 }
 
 /// <summary>
@@ -45,33 +78,34 @@ public static class FrameAnalyzer
     private const int DarkThreshold = 22;      // Canal < 22/255 = pixel sombre
     private const double DarkRowTolerance = 0.97; // Une ligne est "bande noire" si ≥97% de pixels sombres
 
-    // Couleur dominante
+    // Couleur dominante : seuils dans DominantThresholds (par défaut : pixel gris sous 32/255 d'écart
+    // entre composantes, trop sombre sous 40/255 ; moyenne sous 2 % de pixels colorés, dominante seule
+    // à partir de 15 %)
     private const int HueBins = FrameStats.HueBins;
-    private const int MinChroma = 32;             // max - min < 32/255 : pixel gris, sans teinte
-    private const int MinValue = 40;              // max < 40/255 : trop sombre pour une teinte fiable
-    private const double MinColorShare = 0.02;    // Moins de 2 % de pixels colorés : couleur moyenne
-    private const double FullColorShare = 0.15;   // À partir de 15 % : couleur dominante seule
 
-    public static FrameColor Analyze(byte[] bgra, int width, int height, ColorMode mode = ColorMode.Average) =>
-        Analyze(bgra, width, height, mode, out _);
+    public static FrameColor Analyze(byte[] bgra, int width, int height, ColorMode mode = ColorMode.Average,
+        DominantThresholds? thresholds = null) =>
+        Analyze(bgra, width, height, mode, out _, thresholds);
 
     /// <param name="average">
     /// Couleur moyenne de l'image, quel que soit le mode : c'est elle qui dit si l'image a changé
     /// (écran figé, écran noir). La teinte dominante, plus stable, resterait identique pendant
     /// un film à la teinte constante.
     /// </param>
-    public static FrameColor Analyze(byte[] bgra, int width, int height, ColorMode mode, out FrameColor average)
+    public static FrameColor Analyze(byte[] bgra, int width, int height, ColorMode mode, out FrameColor average,
+        DominantThresholds? thresholds = null)
     {
         var stats = new FrameStats();
-        Measure(bgra, width, height, mode == ColorMode.Dominant, stats);
-        return Combine(new[] { stats }, mode, out average);
+        Measure(bgra, width, height, mode == ColorMode.Dominant, stats, thresholds);
+        return Combine(new[] { stats }, mode, out average, thresholds);
     }
 
     /// <summary>
     /// Mesure une miniature dans <paramref name="stats"/> : moyenne de la zone utile et, si
     /// <paramref name="hues"/>, histogramme des teintes pour la couleur dominante.
     /// </summary>
-    public static void Measure(byte[] bgra, int width, int height, bool hues, FrameStats stats)
+    public static void Measure(byte[] bgra, int width, int height, bool hues, FrameStats stats,
+        DominantThresholds? thresholds = null)
     {
         // Détection des lignes sombres contiguës en haut et en bas (au plus 1/3 de l'image chacune)
         int maxBar = height / 3;
@@ -109,7 +143,7 @@ public static class FrameAnalyzer
         stats.G = sumG / (double)count;
         stats.B = sumB / (double)count;
         if (hues)
-            MeasureHues(bgra, width, startY, endY, stats);
+            MeasureHues(bgra, width, startY, endY, stats, thresholds ?? DominantThresholds.Default);
     }
 
     /// <summary>
@@ -117,7 +151,8 @@ public static class FrameAnalyzer
     /// mode dominante, histogrammes de teintes ramenés à la surface de chaque écran puis additionnés.
     /// Un seul écran donne le résultat de l'analyse d'une seule image.
     /// </summary>
-    public static FrameColor Combine(IReadOnlyList<FrameStats> screens, ColorMode mode, out FrameColor average)
+    public static FrameColor Combine(IReadOnlyList<FrameStats> screens, ColorMode mode, out FrameColor average,
+        DominantThresholds? thresholds = null)
     {
         if (screens.Count == 0)
         {
@@ -138,7 +173,7 @@ public static class FrameAnalyzer
         if (mode != ColorMode.Dominant || !anyContent)
             return average;
 
-        var (dr, dg, db) = Dominant(screens, (average.R, average.G, average.B));
+        var (dr, dg, db) = Dominant(screens, (average.R, average.G, average.B), thresholds ?? DominantThresholds.Default);
         // La luminosité suit toujours l'image entière : seule la teinte change d'un mode à l'autre
         return new FrameColor(dr, dg, db, average.BrightnessPercent);
     }
@@ -153,8 +188,9 @@ public static class FrameAnalyzer
     /// <summary>
     /// Histogramme des teintes des pixels colorés de la zone utile, pondéré par leur saturation (chroma).
     /// </summary>
-    private static void MeasureHues(byte[] bgra, int width, int startY, int endY, FrameStats stats)
+    private static void MeasureHues(byte[] bgra, int width, int startY, int endY, FrameStats stats, DominantThresholds thresholds)
     {
+        int minChroma = thresholds.MinChroma, minValue = thresholds.MinValue;
         Span<double> weight = stats.Weight;
         Span<double> sumR = stats.SumR;
         Span<double> sumG = stats.SumG;
@@ -174,7 +210,7 @@ public static class FrameAnalyzer
                 int b = bgra[i], g = bgra[i + 1], r = bgra[i + 2];
                 int max = Math.Max(r, Math.Max(g, b));
                 int chroma = max - Math.Min(r, Math.Min(g, b));
-                if (chroma < MinChroma || max < MinValue)
+                if (chroma < minChroma || max < minValue)
                     continue;
 
                 // Teinte dans [0, 6) (secteurs de 60°)
@@ -194,6 +230,7 @@ public static class FrameAnalyzer
         }
         stats.Colorful = colorful;
         stats.HasHues = true;
+        stats.Thresholds = thresholds;
     }
 
     /// <summary>
@@ -204,7 +241,8 @@ public static class FrameAnalyzer
     /// Plusieurs écrans : chaque histogramme est ramené à la surface utile de son écran
     /// (un écran 4K ne pèse pas plus qu'un écran 1080p).
     /// </summary>
-    private static (byte R, byte G, byte B) Dominant(IReadOnlyList<FrameStats> screens, (byte R, byte G, byte B) average)
+    private static (byte R, byte G, byte B) Dominant(IReadOnlyList<FrameStats> screens, (byte R, byte G, byte B) average,
+        DominantThresholds thresholds)
     {
         Span<double> weight = stackalloc double[HueBins];
         Span<double> sumR = stackalloc double[HueBins];
@@ -252,7 +290,8 @@ public static class FrameAnalyzer
             db += sumB[bin];
         }
 
-        double t = Math.Clamp((share - MinColorShare) / (FullColorShare - MinColorShare), 0, 1);
+        double span = Math.Max(thresholds.FullColorShare - thresholds.MinColorShare, 1e-9);
+        double t = Math.Clamp((share - thresholds.MinColorShare) / span, 0, 1);
         return (Mix(average.R, dr / w, t), Mix(average.G, dg / w, t), Mix(average.B, db / w, t));
     }
 

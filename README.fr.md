@@ -37,14 +37,14 @@ GoveeScreen lit la couleur de votre écran et l'envoie à une lampe Govee sur vo
 - **Plusieurs écrans** : la lampe suit un écran ou les couleurs combinées de plusieurs (chacun compte autant), avec le vrai nom commercial des moniteurs.
 - **Priorité au plein écran** : en option, quand un jeu ou une vidéo est en plein écran, la lampe ne suit que son écran ; avec plusieurs applications en plein écran, celle utilisée en dernier l'emporte, ou le type d'application (jeu, vidéo, autre) ou un ordre des écrans choisi.
 - **Couleur fixe** : à la place de l'écran, la lampe peut garder une couleur choisie (prête, personnalisée ou un blanc du chaud au froid, avec sa propre luminosité) ou rester éteinte. Avec la *priorité au plein écran*, la lampe ne s'allume que pour les jeux et vidéos en plein écran, puis revient à la couleur fixe.
-- **Intensité** : multiplicateur de luminosité 50 %, 100 %, 200 % ou *Max*.
+- **Rendu** : intensité de 10 % à 400 % avec une luminosité minimale et maximale, ou une luminosité fixe ; correction des couleurs (saturation, gamma, couleur pleine, balance des blancs) ; durée des transitions et seuil d'envoi. Par défaut, les couleurs de l'écran sont gardées telles quelles.
 - **Verrouillage de session** : en option, pause et lampe éteinte au verrouillage de Windows, rallumée dès que l'écran de verrouillage s'allume.
 - **Écran inactif** : en option, lampe éteinte quand l'image ne change plus et que personne n'a touché au clavier ni à la souris depuis un moment (10 minutes par défaut) ; elle se rallume au prochain changement.
 - **Zone de notification** : pause, intensité et écran depuis le menu de l'icône, sans ouvrir la fenêtre. Masquée, la fenêtre est détruite et l'application occupe environ 70 Mo.
 - **Démarrage avec Windows**, éventuellement masqué.
 - **Mises à jour automatiques** depuis les Releases GitHub : petits téléchargements delta, installés à la fermeture de l'application.
 - **Langues** : anglais, français, allemand et espagnol, selon la langue d'affichage de Windows par défaut.
-- Raccourcis : `Ctrl+1` … `Ctrl+4` pour changer de page, `Ctrl+P` pour pause / reprise.
+- Raccourcis : `Ctrl+1` … `Ctrl+5` pour changer de page, `Ctrl+P` pour pause / reprise.
 
 | Lampe | Écran | Paramètres |
 |---|---|---|

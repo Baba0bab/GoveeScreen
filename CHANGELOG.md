@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- A new *Rendering* page (`Ctrl+4`; *Settings* moves to `Ctrl+5`) gathers how the screen's colors become the lamp's. Every setting applies to the lamp right away, even on a still image, and *Reset* brings back the original rendering. Its defaults give exactly the rendering of earlier versions.
+  - *Brightness*: the intensity is now a slider from 10 % to 400 % (also on the home page), with a *minimum* and a *maximum brightness* for the lamp. *Fixed brightness* replaces *Max*: the lamp stays at the maximum brightness and only the color follows the screen.
+  - *Color*: *Lamp color* (average or dominant) moves here from the *Display* page, with a *sensitivity* for the dominant color (how small or pale a colored area may be to win over the average). Color correction for the screen's colors: *Saturation* (0 to 200 %), *Gamma* (0.5 to 3), *Full color* (every color at full strength, only the brightness shows how dark the image is) and *White balance* (red, green and blue gains, to correct the tint of the lamp). The fixed color is never corrected.
+  - *Transitions*: *Smooth transitions* moves here from the *Display* page, with the *transition duration* (0.05 to 2 s, 0.23 s by default), and a *send threshold*: the smallest change sent to the lamp.
+
+### Changed
+- Tray menu → *Intensity*: 50 %, 100 % and 200 % set the intensity slider, *Max* turns fixed brightness on; no entry is ticked for another intensity.
+- Existing settings carry over: an intensity of 50 %, 100 % or 200 % becomes the same slider value, *Max* becomes fixed brightness. The former `BrightnessLevel` setting is still written (closest level) for older versions.
+- *Home → Capture* only shows the capture rate: smoothing is now on the *Rendering* page.
+
 ## [2.4.0] - 2026-12-05
 
 ### Added
