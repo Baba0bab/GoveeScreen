@@ -89,6 +89,13 @@ public partial class MainWindow : Window
         foreach (var segment in StaticScreenDelaySegments.Children.OfType<RadioButton>())
             segment.Content = Loc.T("Settings.Minutes", segment.Tag);
         CheckSegment(StaticScreenDelaySegments, _app.Config.StaticScreenOffMinutes.ToString(CultureInfo.InvariantCulture));
+        FixedIdleOffSwitch.IsChecked = _app.Config.FixedColorIdleOff == true;
+        foreach (var segment in FixedIdleDelaySegments.Children.OfType<RadioButton>())
+            segment.Content = Loc.T("Settings.Minutes", segment.Tag);
+        CheckSegment(FixedIdleDelaySegments, (_app.Config.FixedColorIdleMinutes ?? 10).ToString(CultureInfo.InvariantCulture));
+        SelectComboTag(LampOnStartCombo, LampPower.FormatStart(LampPower.ParseStart(_app.Config.LampOnStart)));
+        SelectComboTag(LampOnPauseCombo, LampPower.FormatPause(LampPower.ParsePause(_app.Config.LampOnPause)));
+        SelectComboTag(LampOnExitCombo, LampPower.FormatExit(LampPower.ParseExit(_app.Config.LampOnExit)));
         AppUpdateCheckSwitch.IsChecked = _app.Config.AppUpdateCheck;
         AppUpdateAutoInstallSwitch.IsChecked = _app.Config.AppUpdateAutoInstall;
         AppUpdatePrereleaseSwitch.IsChecked = _app.Config.AppUpdatePrerelease;
@@ -238,6 +245,9 @@ public partial class MainWindow : Window
         PauseButton.Content = Loc.T(paused ? "Pause.Resume" : "Pause.Pause");
         SidebarPauseButton.Content = paused ? PlayGlyph : PauseGlyph;
         SidebarPauseButton.ToolTip = Loc.T("Common.Shortcut", PauseButton.Content, "P");
+        // Ce que devient la lampe en pause (réglage Paramètres → Allumage de la lampe)
+        PauseButton.ToolTip = Loc.T(LampPower.ParsePause(_app.Config.LampOnPause) == LampPauseAction.Keep
+            ? "Pause.TooltipKeep" : "Pause.Tooltip");
     }
 
     // ===== Rendu (page Rendu et intensité de l'accueil) =====
@@ -671,6 +681,55 @@ public partial class MainWindow : Window
     /// <summary>Changement venu des curseurs teinte / saturation : ils ne sont pas repositionnés.</summary>
     private bool _hueSlidersDriving;
 
+    private int _presetSwatchCount;                    // pastilles des couleurs prêtes, en tête de FixedSwatches
+    private Button? _addCustomColorButton;             // « + » : ajoute la couleur actuelle, en fin de FixedSwatches
+    private string? _shownCustomColors;                // couleurs personnelles affichées (reconstruites si elles changent)
+
+    /// <summary>Pastilles des couleurs personnelles, entre les couleurs prêtes et le bouton « + ».</summary>
+    private void SyncCustomSwatches()
+    {
+        var colors = _app.CustomFixedColors;
+        string key = string.Join(",", colors);
+        if (key != _shownCustomColors && _addCustomColorButton is not null)
+        {
+            _shownCustomColors = key;
+            int end = FixedSwatches.Children.IndexOf(_addCustomColorButton);
+            FixedSwatches.Children.RemoveRange(_presetSwatchCount, end - _presetSwatchCount);
+            int index = _presetSwatchCount;
+            foreach (string hex in colors)
+            {
+                FixedColor.TryParseHex(hex, out byte r, out byte g, out byte b);
+                var remove = new MenuItem { Header = Loc.T("Display.CustomColorRemove"), Tag = hex };
+                remove.Click += RemoveCustomColor_Click;
+                var swatch = new RadioButton
+                {
+                    Style = (Style)FindResource("ColorSwatch"),
+                    GroupName = "FixedSwatch",
+                    Background = new SolidColorBrush(Color.FromRgb(r, g, b)),
+                    Tag = hex,
+                    ToolTip = Loc.T("Display.CustomColorTooltip", hex),
+                    ContextMenu = new ContextMenu { Items = { remove } }
+                };
+                System.Windows.Automation.AutomationProperties.SetName(swatch, Loc.T("Display.CustomColorName", hex));
+                swatch.Checked += FixedSwatch_Checked;
+                FixedSwatches.Children.Insert(index++, swatch);
+            }
+        }
+        if (_addCustomColorButton is not null)
+        {
+            var color = _app.FixedColor;
+            _addCustomColorButton.IsEnabled = CustomColors.CanAdd(colors, FixedPresets.Select(p => p.Hex), color.Hex);
+        }
+    }
+
+    private void AddCustomColor_Click(object sender, RoutedEventArgs e) => _app.AddCustomFixedColor(_app.FixedColor.Hex);
+
+    private void RemoveCustomColor_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string hex })
+            _app.RemoveCustomFixedColor(hex);
+    }
+
     /// <summary>Pastilles des couleurs prêtes et dégradés des curseurs (teinte, température).</summary>
     private void BuildFixedColorControls()
     {
@@ -689,6 +748,22 @@ public partial class MainWindow : Window
             swatch.Checked += FixedSwatch_Checked;
             FixedSwatches.Children.Add(swatch);
         }
+        _presetSwatchCount = FixedSwatches.Children.Count;
+
+        // Couleurs personnelles (ajoutées par SyncCustomSwatches), puis « + » pour ajouter la couleur actuelle
+        _addCustomColorButton = new Button
+        {
+            Style = (Style)FindResource("IconButton"),
+            Width = 32,
+            Height = 32,
+            Margin = new Thickness(0, 0, 4, 4),
+            FontSize = 14,
+            Content = "\uE710",
+            ToolTip = Loc.T("Display.CustomColorAdd")
+        };
+        System.Windows.Automation.AutomationProperties.SetName(_addCustomColorButton, Loc.T("Display.CustomColorAdd"));
+        _addCustomColorButton.Click += AddCustomColor_Click;
+        FixedSwatches.Children.Add(_addCustomColorButton);
 
         var hue = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
         for (int degrees = 0; degrees <= 360; degrees += 30)
@@ -734,6 +809,7 @@ public partial class MainWindow : Window
             FixedHexBox.Text = color.Hex;
             FixedHexBox.Tag = null;
         }
+        SyncCustomSwatches();
         foreach (var swatch in FixedSwatches.Children.OfType<RadioButton>())
             swatch.IsChecked = string.Equals((string)swatch.Tag, color.Hex, StringComparison.OrdinalIgnoreCase);
         if (!_hueSlidersDriving)
@@ -1438,6 +1514,44 @@ public partial class MainWindow : Window
         if (_updatingUi || sender is not RadioButton { Tag: string tag })
             return;
         _app.SetStaticScreenOff(_app.Config.StaticScreenOff, int.Parse(tag, CultureInfo.InvariantCulture));
+    }
+
+    private void FixedIdleOffSwitch_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_updatingUi)
+            return;
+        _app.SetFixedIdleOff(FixedIdleOffSwitch.IsChecked == true, _app.Config.FixedColorIdleMinutes ?? 10);
+    }
+
+    private void FixedIdleDelay_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_updatingUi || sender is not RadioButton { Tag: string tag })
+            return;
+        _app.SetFixedIdleOff(_app.Config.FixedColorIdleOff == true, int.Parse(tag, CultureInfo.InvariantCulture));
+    }
+
+    // ----- Allumage de la lampe -----
+
+    private void LampPowerCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingUi || sender is not ComboBox { SelectedItem: ComboBoxItem { Tag: string tag } } combo)
+            return;
+        if (combo == LampOnStartCombo)
+            _app.SetLampOnStart(LampPower.ParseStart(tag));
+        else if (combo == LampOnPauseCombo)
+            _app.SetLampOnPause(LampPower.ParsePause(tag));
+        else if (combo == LampOnExitCombo)
+            _app.SetLampOnExit(LampPower.ParseExit(tag));
+    }
+
+    /// <summary>Choisit l'élément d'une liste par son Tag (le premier si aucun ne correspond).</summary>
+    private void SelectComboTag(ComboBox combo, string tag)
+    {
+        var wasUpdating = _updatingUi;
+        _updatingUi = true;
+        combo.SelectedItem = combo.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == tag)
+                             ?? combo.Items.OfType<ComboBoxItem>().First();
+        _updatingUi = wasUpdating;
     }
 
     /// <summary>

@@ -10,7 +10,8 @@ public record GoveeDevice(string Ip, string Model, string DeviceId)
     public override string ToString() => $"{Model} ({Ip})";
 }
 
-public record GoveeStatus(bool IsOn, int Brightness, byte R, byte G, byte B);
+/// <summary>État de la lampe ("devStatus") ; <paramref name="Kelvin"/> non nul = blanc à cette température.</summary>
+public record GoveeStatus(bool IsOn, int Brightness, byte R, byte G, byte B, int Kelvin = 0);
 
 /// <summary>
 /// Client UDP pour le protocole LAN Govee (port 4003 commandes, 4001 multicast découverte, 4002 réponses).
@@ -97,6 +98,27 @@ public sealed class GoveeClient : IDisposable
     public void TurnOff() => Send(new { msg = new { cmd = "turn", data = new { value = 0 } } });
 
     /// <summary>
+    /// Remet la lampe dans un état lu plus tôt : allumage, couleur ou blanc, luminosité. Une couleur
+    /// noire sans blanc (scène de l'application Govee, couleur non rapportée) n'est pas renvoyée :
+    /// la lampe paraîtrait éteinte.
+    /// </summary>
+    public void Restore(GoveeStatus status)
+    {
+        if (!status.IsOn)
+        {
+            TurnOff();
+            return;
+        }
+        TurnOn();
+        if (status.Kelvin > 0)
+            SetWhite(status.Kelvin, status.R, status.G, status.B);
+        else if (status.R > 0 || status.G > 0 || status.B > 0)
+            SetColor(status.R, status.G, status.B);
+        if (status.Brightness > 0)
+            SetBrightness(status.Brightness);
+    }
+
+    /// <summary>
     /// Découverte des appareils Govee sur le réseau local (multicast "scan").
     /// </summary>
     public static async Task<List<GoveeDevice>> DiscoverAsync(TimeSpan timeout, CancellationToken ct = default)
@@ -172,34 +194,42 @@ public sealed class GoveeClient : IDisposable
                 var result = await socket.ReceiveAsync(cts.Token);
                 if (!result.RemoteEndPoint.Address.Equals(address))
                     continue;
-                try
-                {
-                    using var doc = JsonDocument.Parse(result.Buffer);
-                    var msg = doc.RootElement.GetProperty("msg");
-                    if (msg.GetProperty("cmd").GetString() != "devStatus")
-                        continue;
-
-                    var data = msg.GetProperty("data");
-                    bool isOn = data.TryGetProperty("onOff", out var onOff) && onOff.GetInt32() == 1;
-                    int brightness = data.TryGetProperty("brightness", out var b) ? b.GetInt32() : 0;
-                    byte r = 0, g = 0, bl = 0;
-                    if (data.TryGetProperty("color", out var color))
-                    {
-                        r = color.TryGetProperty("r", out var cr) ? cr.GetByte() : (byte)0;
-                        g = color.TryGetProperty("g", out var cg) ? cg.GetByte() : (byte)0;
-                        bl = color.TryGetProperty("b", out var cb) ? cb.GetByte() : (byte)0;
-                    }
-                    return new GoveeStatus(isOn, brightness, r, g, bl);
-                }
-                catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
-                {
-                    // Réponse inattendue ignorée
-                }
+                if (ParseStatus(result.Buffer) is { } status)
+                    return status;
             }
         }
         catch (OperationCanceledException)
         {
             return null;
+        }
+    }
+
+    /// <summary>Réponse "devStatus" lue, ou null si le message est autre chose ou illisible.</summary>
+    internal static GoveeStatus? ParseStatus(byte[] message)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(message);
+            var msg = doc.RootElement.GetProperty("msg");
+            if (msg.GetProperty("cmd").GetString() != "devStatus")
+                return null;
+
+            var data = msg.GetProperty("data");
+            bool isOn = data.TryGetProperty("onOff", out var onOff) && onOff.GetInt32() == 1;
+            int brightness = data.TryGetProperty("brightness", out var b) ? b.GetInt32() : 0;
+            int kelvin = data.TryGetProperty("colorTemInKelvin", out var k) ? k.GetInt32() : 0;
+            byte r = 0, g = 0, bl = 0;
+            if (data.TryGetProperty("color", out var color))
+            {
+                r = color.TryGetProperty("r", out var cr) ? cr.GetByte() : (byte)0;
+                g = color.TryGetProperty("g", out var cg) ? cg.GetByte() : (byte)0;
+                bl = color.TryGetProperty("b", out var cb) ? cb.GetByte() : (byte)0;
+            }
+            return new GoveeStatus(isOn, Math.Clamp(brightness, 0, 100), r, g, bl, Math.Max(kelvin, 0));
+        }
+        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        {
+            return null;   // réponse inattendue ignorée
         }
     }
 

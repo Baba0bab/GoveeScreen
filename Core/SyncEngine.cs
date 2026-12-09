@@ -112,6 +112,7 @@ public sealed class SyncEngine : IDisposable
 
     private readonly StaticScreenDetector _staticScreen = new();
     private volatile int _staticTimeoutMs;             // 0 = option désactivée
+    private volatile int _fixedIdleTimeoutMs;          // couleur fixe : 0 = jamais éteinte faute d'activité
     private volatile bool _idle;
     private uint _lastInputTick;
 
@@ -180,6 +181,17 @@ public sealed class SyncEngine : IDisposable
         {
             _staticTimeoutMs = value is { } t ? (int)Math.Clamp(t.TotalMilliseconds, 1000, int.MaxValue) : 0;
             _wake.Set();   // désactivation pendant l'extinction : rallumer tout de suite
+        }
+    }
+
+    /// <summary>Couleur fixe : délai sans clavier ni souris avant d'éteindre la lampe, null = jamais.</summary>
+    public TimeSpan? FixedIdleTimeout
+    {
+        get => _fixedIdleTimeoutMs > 0 ? TimeSpan.FromMilliseconds(_fixedIdleTimeoutMs) : null;
+        set
+        {
+            _fixedIdleTimeoutMs = value is { } t ? (int)Math.Clamp(t.TotalMilliseconds, 1000, int.MaxValue) : 0;
+            _wake.Set();
         }
     }
 
@@ -257,12 +269,12 @@ public sealed class SyncEngine : IDisposable
         _thread.Start();
     }
 
+    /// <summary>Arrête la boucle ; la lampe n'est pas touchée (AppController applique le réglage de fermeture).</summary>
     public void Stop()
     {
         _running = false;
         _wake.Set();
         _thread?.Join(1000);
-        _govee.TurnOff();
     }
 
     private void RunLoop()
@@ -822,8 +834,8 @@ public sealed class SyncEngine : IDisposable
             return _fullscreen.Enabled ? FullscreenCheckIntervalMs : nextRepeat;
         }
 
-        // Couleur ou blanc : extinction quand ni le clavier ni la souris ne servent (option écran figé)
-        if (!CheckStaticScreen(null))
+        // Couleur ou blanc : extinction quand ni le clavier ni la souris ne servent (son propre délai)
+        if (!CheckStaticScreen(null, _fixedIdleTimeoutMs))
         {
             _settling = false;
             _shownFixed = null;   // au réveil, tout est renvoyé
@@ -887,13 +899,16 @@ public sealed class SyncEngine : IDisposable
     /// Écran figé : éteint la lampe une fois le délai écoulé, la rallume au premier changement.
     /// Faux tant que la lampe est éteinte (la couleur n'est alors pas envoyée).
     /// </summary>
-    private bool CheckStaticScreen(FrameColor? color)
+    private bool CheckStaticScreen(FrameColor? color) => CheckStaticScreen(color, _staticTimeoutMs);
+
+    /// <param name="timeoutMs">Délai avant extinction : écran figé, ou inactivité de la couleur fixe ; 0 = jamais.</param>
+    private bool CheckStaticScreen(FrameColor? color, int timeoutMs)
     {
         uint inputTick = UserInput.LastInputTick;
         bool input = inputTick != _lastInputTick;
         _lastInputTick = inputTick;
 
-        switch (_staticScreen.Update(Pacing.NowMs, color, input, _staticTimeoutMs))
+        switch (_staticScreen.Update(Pacing.NowMs, color, input, timeoutMs))
         {
             case StaticScreenTransition.WentIdle:
                 _idle = true;

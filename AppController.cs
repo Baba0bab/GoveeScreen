@@ -30,6 +30,9 @@ public sealed class AppController : IDisposable
     private readonly DispatcherTimer _appUpdateTimer;
     private bool _installScheduled;                   // installation confiée au programme de mise à jour
     private bool _appUpdateNotified;
+    private GoveeStatus? _lampBefore;                 // état de la lampe avant que GoveeScreen la pilote (restauration)
+    private bool _lampControlled;                     // GoveeScreen a piloté la lampe (pas resté en pause depuis le démarrage)
+    private bool _pauseKeptLamp;                      // pause manuelle avec la lampe laissée allumée
 
     public AppConfig Config { get; }
     public GoveeClient Govee { get; }
@@ -57,6 +60,7 @@ public sealed class AppController : IDisposable
     public AppController()
     {
         Config = AppConfig.Load();
+        Config.ResolveFixedColorIdle();
         Govee = new GoveeClient(Config.DeviceIp);
         Engine = new SyncEngine(Govee)
         {
@@ -65,6 +69,7 @@ public sealed class AppController : IDisposable
             TargetFps = Config.CaptureFps,
             AutoFps = Config.CaptureFpsAuto,
             StaticScreenTimeout = StaticScreenTimeout(Config),
+            FixedIdleTimeout = FixedIdleTimeout(Config),
             Fullscreen = BuildFullscreenPolicy(Config)
         };
         Engine.Updated += OnEngineUpdated;
@@ -114,11 +119,57 @@ public sealed class AppController : IDisposable
         SetStatus(EngineStatus.Starting);
     }
 
+    /// <summary>
+    /// Démarre la synchronisation selon le réglage « Au démarrage ». Si l'état de la lampe compte
+    /// (démarrage seulement si elle est allumée, ou restauration à la fermeture), il est lu avant
+    /// que GoveeScreen lui envoie quoi que ce soit.
+    /// </summary>
     public void Start()
     {
-        Engine.Start();   // allume la lampe, ou l'éteint (couleur fixe « éteinte »)
         if (Updater.IsInstalled)
             _appUpdateTimer.Start();
+        var start = LampPower.ParseStart(Config.LampOnStart);
+        if (LampPower.NeedsStatus(start, LampPower.ParseExit(Config.LampOnExit)) && !string.IsNullOrWhiteSpace(Config.DeviceIp))
+            _ = StartAfterLampStatusAsync(start);
+        else
+            StartEngine(start, null);
+    }
+
+    private async Task StartAfterLampStatusAsync(LampStartAction start)
+    {
+        _lampBefore = await QueryLampAsync(Config.DeviceIp);
+        StartEngine(start, _lampBefore);
+    }
+
+    private void StartEngine(LampStartAction start, GoveeStatus? status)
+    {
+        if (_exiting)
+            return;
+        if (LampPower.StartsPaused(start, status))
+        {
+            // La lampe n'est pas touchée : la reprise l'allumera
+            Engine.SetPaused(true);
+            _window?.SyncPauseState();
+            SetStatus(EngineStatus.Paused);
+        }
+        else
+        {
+            _lampControlled = true;
+        }
+        Engine.Start();   // allume la lampe, ou l'éteint (couleur fixe « éteinte »), sauf en pause
+    }
+
+    /// <summary>État de la lampe, null si elle ne répond pas (ou si le port de réponse est pris).</summary>
+    private static async Task<GoveeStatus?> QueryLampAsync(string ip)
+    {
+        try
+        {
+            return await GoveeClient.QueryStatusAsync(ip, LampPower.StatusTimeout);
+        }
+        catch (Exception e) when (e is System.Net.Sockets.SocketException or ObjectDisposedException)
+        {
+            return null;
+        }
     }
 
     // ===== Fenêtre =====
@@ -254,11 +305,20 @@ public sealed class AppController : IDisposable
             Loc.T(Config.AppUpdateAutoInstall ? "AppUpdate.NotifyAuto" : "AppUpdate.NotifyManual"));
     }
 
-    /// <summary>Quitter éteint la lampe, comme la V1.</summary>
+    /// <summary>Quitter applique le réglage « À la fermeture » (par défaut la lampe s'éteint, comme la V1).</summary>
     public void Dispose()
     {
         Config.Save();
         Engine.Stop();
+        switch (LampPower.ExitStep(LampPower.ParseExit(Config.LampOnExit), _lampControlled, _lampBefore))
+        {
+            case LampExitStep.TurnOff:
+                Govee.TurnOff();
+                break;
+            case LampExitStep.Restore:
+                Govee.Restore(_lampBefore!);
+                break;
+        }
         Govee.Dispose();
         _tray.Dispose();
         _session.Dispose();
@@ -272,15 +332,19 @@ public sealed class AppController : IDisposable
     public void SetPaused(bool paused)
     {
         _lockPaused = false;
-        ApplyPause(paused);
+        ApplyPause(paused, keepLamp: paused && LampPower.ParsePause(Config.LampOnPause) == LampPauseAction.Keep);
     }
 
-    private void ApplyPause(bool paused)
+    /// <param name="keepLamp">Pause manuelle avec « Garder la couleur » : la lampe reste sur sa dernière couleur.</param>
+    private void ApplyPause(bool paused, bool keepLamp = false)
     {
         // La reprise rallume la lampe depuis le moteur : la couleur fixe « éteinte » la laisse éteinte
         Engine.SetPaused(paused);
-        if (paused)
+        if (paused && !keepLamp)
             Govee.TurnOff();
+        _pauseKeptLamp = paused && keepLamp;
+        if (!paused)
+            _lampControlled = true;
         _window?.SyncPauseState();
 
         // Écran statique : le moteur n'enverra rien tant que l'image ne change pas,
@@ -351,9 +415,19 @@ public sealed class AppController : IDisposable
 
     private void OnSessionLocked()
     {
-        // Déjà en pause (pause manuelle) : le déverrouillage ne la lèvera pas
-        if (!Config.PauseOnLock || Engine.IsPaused)
+        if (!Config.PauseOnLock)
             return;
+        // Déjà en pause (pause manuelle) : le déverrouillage ne la lèvera pas ; une lampe laissée
+        // allumée par la pause s'éteint quand même, le verrouillage éteint toujours la lampe
+        if (Engine.IsPaused)
+        {
+            if (_pauseKeptLamp)
+            {
+                Govee.TurnOff();
+                _pauseKeptLamp = false;
+            }
+            return;
+        }
         _lockPaused = true;
         ApplyPause(true);
     }
@@ -483,6 +557,25 @@ public sealed class AppController : IDisposable
     {
         Config.FixedColorBrightness = Math.Clamp(percent, 1, 100);
         ApplyFixedColor();
+    }
+
+    /// <summary>Couleurs personnelles, dans l'ordre d'ajout.</summary>
+    public IReadOnlyList<string> CustomFixedColors => CustomColors.Normalize(Config.FixedColorCustom);
+
+    public void AddCustomFixedColor(string hex)
+    {
+        var colors = CustomColors.Add(Config.FixedColorCustom, hex);
+        Config.FixedColorCustom = colors.Count > 0 ? colors : null;
+        Config.Save();
+        _window?.SyncFixedColor();
+    }
+
+    public void RemoveCustomFixedColor(string hex)
+    {
+        var colors = CustomColors.Remove(Config.FixedColorCustom, hex);
+        Config.FixedColorCustom = colors.Count > 0 ? colors : null;
+        Config.Save();
+        _window?.SyncFixedColor();
     }
 
     /// <summary>
@@ -636,6 +729,57 @@ public sealed class AppController : IDisposable
     private static TimeSpan? StaticScreenTimeout(AppConfig config) =>
         config.StaticScreenOff ? TimeSpan.FromMinutes(Math.Clamp(config.StaticScreenOffMinutes, 1, 24 * 60)) : null;
 
+    /// <summary>Couleur fixe : extinction quand ni le clavier ni la souris ne servent pendant <paramref name="minutes"/>.</summary>
+    public void SetFixedIdleOff(bool enabled, int minutes)
+    {
+        Config.FixedColorIdleOff = enabled;
+        Config.FixedColorIdleMinutes = minutes;
+        Config.Save();
+        Engine.FixedIdleTimeout = FixedIdleTimeout(Config);
+    }
+
+    private static TimeSpan? FixedIdleTimeout(AppConfig config) =>
+        config.FixedColorIdleOff == true
+            ? TimeSpan.FromMinutes(Math.Clamp(config.FixedColorIdleMinutes ?? 10, 1, 24 * 60))
+            : null;
+
+    // ===== Allumage de la lampe =====
+
+    public void SetLampOnStart(LampStartAction action)
+    {
+        Config.LampOnStart = LampPower.FormatStart(action);
+        Config.Save();
+    }
+
+    public void SetLampOnPause(LampPauseAction action)
+    {
+        Config.LampOnPause = LampPower.FormatPause(action);
+        Config.Save();
+        _window?.SyncPauseState();   // l'info-bulle du bouton Pause dit ce que devient la lampe
+    }
+
+    /// <summary>
+    /// « Remettre son état d'avant » choisi en cours de route : l'état de la lampe n'est lu que si
+    /// GoveeScreen ne l'a pas encore pilotée (resté en pause depuis le démarrage). Sinon il serait
+    /// celui que GoveeScreen lui a donné : il reste inconnu, et la lampe s'éteindra à la fermeture.
+    /// </summary>
+    public void SetLampOnExit(LampExitAction action)
+    {
+        Config.LampOnExit = LampPower.FormatExit(action);
+        Config.Save();
+        if (action == LampExitAction.Restore && _lampBefore is null && !_lampControlled &&
+            !string.IsNullOrWhiteSpace(Config.DeviceIp))
+            _ = RememberLampAsync(Config.DeviceIp);
+    }
+
+    /// <summary>Lit l'état d'une lampe pour la restauration, s'il s'agit toujours de la lampe pilotée.</summary>
+    private async Task RememberLampAsync(string ip)
+    {
+        var status = await QueryLampAsync(ip);
+        if (ip == Config.DeviceIp && _lampBefore is null)
+            _lampBefore = status;
+    }
+
     public static ColorMode ParseColorMode(string? value) => RenderSettings.ParseColorMode(value);
 
     // ===== Lampe =====
@@ -649,11 +793,34 @@ public sealed class AppController : IDisposable
 
         Config.DeviceIp = ip;
         Config.DeviceModel = model ?? (changed ? null : Config.DeviceModel);
-        Govee.DeviceIp = ip;
         Config.Save();
         if (changed)
-            Engine.RefreshLamp();   // la nouvelle lampe reçoit l'état actuel (allumée ou non, couleur)
+        {
+            _lampBefore = null;   // état d'une autre lampe
+            if (LampPower.ParseExit(Config.LampOnExit) == LampExitAction.Restore && !string.IsNullOrWhiteSpace(ip))
+            {
+                _ = SwitchLampAfterStatusAsync(ip);
+            }
+            else
+            {
+                Govee.DeviceIp = ip;
+                Engine.RefreshLamp();   // la nouvelle lampe reçoit l'état actuel (allumée ou non, couleur)
+            }
+        }
         return changed;
+    }
+
+    /// <summary>
+    /// Autre lampe avec restauration à la fermeture : son état est lu avant que GoveeScreen lui
+    /// envoie quoi que ce soit (l'ancienne lampe reçoit les couleurs d'ici là).
+    /// </summary>
+    private async Task SwitchLampAfterStatusAsync(string ip)
+    {
+        await RememberLampAsync(ip);
+        if (ip != Config.DeviceIp || _exiting)
+            return;   // une autre lampe choisie entre-temps, ou fermeture
+        Govee.DeviceIp = ip;
+        Engine.RefreshLamp();
     }
 
     // ===== Retour du moteur =====

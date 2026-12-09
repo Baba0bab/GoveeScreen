@@ -165,3 +165,38 @@ public static class SourceSelection
         return back.Count > 0 ? back : null;
     }
 }
+
+/// <summary>Couleurs personnelles de la couleur fixe, après les couleurs prêtes.</summary>
+public static class CustomColors
+{
+    public const int Max = 20;
+
+    /// <summary>Codes valides, en majuscules, sans doublon, au plus <see cref="Max"/>.</summary>
+    public static List<string> Normalize(IEnumerable<string>? colors)
+    {
+        var result = new List<string>();
+        foreach (var text in colors ?? Enumerable.Empty<string>())
+        {
+            if (!FixedColor.TryParseHex(text, out byte r, out byte g, out byte b))
+                continue;
+            string hex = FixedColor.ToHex(r, g, b);
+            if (!result.Contains(hex))
+                result.Add(hex);
+            if (result.Count == Max)
+                break;
+        }
+        return result;
+    }
+
+    /// <summary>La couleur peut être ajoutée : ni déjà là, ni couleur prête, et de la place.</summary>
+    public static bool CanAdd(IReadOnlyList<string> colors, IEnumerable<string> presets, string hex) =>
+        FixedColor.TryParseHex(hex, out _, out _, out _) && colors.Count < Max &&
+        !colors.Contains(hex, StringComparer.OrdinalIgnoreCase) &&
+        !presets.Contains(hex, StringComparer.OrdinalIgnoreCase);
+
+    public static List<string> Add(IEnumerable<string>? colors, string hex) =>
+        Normalize((colors ?? Enumerable.Empty<string>()).Append(hex));
+
+    public static List<string> Remove(IEnumerable<string>? colors, string hex) =>
+        Normalize((colors ?? Enumerable.Empty<string>()).Where(c => !string.Equals(c, hex, StringComparison.OrdinalIgnoreCase)));
+}

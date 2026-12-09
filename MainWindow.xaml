@@ -139,7 +139,6 @@
                                         <WrapPanel Margin="0,18,0,-8">
                                             <Button x:Name="PauseButton" Style="{StaticResource AccentButton}"
                                                     Tag="&#xE769;" Content="{ui:Tr Pause.Pause}" MinWidth="160" Margin="0,0,8,8"
-                                                    ToolTip="{ui:Tr Pause.Tooltip}"
                                                     Click="PauseButton_Click"/>
                                             <Button Tag="&#xE921;" Content="{ui:Tr Home.Hide}" Margin="0,0,8,8"
                                                     ToolTip="{ui:Tr Home.HideTooltip}"
@@ -825,6 +824,38 @@
                                       Checked="MinimizedSwitch_Changed" Unchecked="MinimizedSwitch_Changed"/>
                         </ui:SettingCard>
 
+                        <!-- Allumage de la lampe : démarrage, pause manuelle, fermeture -->
+                        <TextBlock Text="{ui:Tr Settings.LampPower}" Style="{StaticResource SectionHeader}"/>
+                        <ui:SettingCard Icon="&#xE768;" Header="{ui:Tr Settings.LampOnStart}"
+                                        Description="{ui:Tr Settings.LampOnStartDesc}">
+                            <ComboBox x:Name="LampOnStartCombo" Width="230"
+                                      AutomationProperties.Name="{ui:Tr Settings.LampOnStart}"
+                                      SelectionChanged="LampPowerCombo_SelectionChanged">
+                                <ComboBoxItem Tag="on" Content="{ui:Tr Settings.LampOnStartOn}"/>
+                                <ComboBoxItem Tag="ifon" Content="{ui:Tr Settings.LampOnStartIfOn}"/>
+                                <ComboBoxItem Tag="paused" Content="{ui:Tr Settings.LampOnStartPaused}"/>
+                            </ComboBox>
+                        </ui:SettingCard>
+                        <ui:SettingCard Icon="&#xE769;" Header="{ui:Tr Settings.LampOnPause}"
+                                        Description="{ui:Tr Settings.LampOnPauseDesc}">
+                            <ComboBox x:Name="LampOnPauseCombo" Width="230"
+                                      AutomationProperties.Name="{ui:Tr Settings.LampOnPause}"
+                                      SelectionChanged="LampPowerCombo_SelectionChanged">
+                                <ComboBoxItem Tag="off" Content="{ui:Tr Settings.LampTurnOff}"/>
+                                <ComboBoxItem Tag="keep" Content="{ui:Tr Settings.LampOnPauseKeep}"/>
+                            </ComboBox>
+                        </ui:SettingCard>
+                        <ui:SettingCard Icon="&#xE8BB;" Header="{ui:Tr Settings.LampOnExit}"
+                                        Description="{ui:Tr Settings.LampOnExitDesc}">
+                            <ComboBox x:Name="LampOnExitCombo" Width="230"
+                                      AutomationProperties.Name="{ui:Tr Settings.LampOnExit}"
+                                      SelectionChanged="LampPowerCombo_SelectionChanged">
+                                <ComboBoxItem Tag="off" Content="{ui:Tr Settings.LampTurnOff}"/>
+                                <ComboBoxItem Tag="keep" Content="{ui:Tr Settings.LampOnExitKeep}"/>
+                                <ComboBoxItem Tag="restore" Content="{ui:Tr Settings.LampOnExitRestore}"/>
+                            </ComboBox>
+                        </ui:SettingCard>
+
                         <TextBlock Text="{ui:Tr Settings.Lock}" Style="{StaticResource SectionHeader}"/>
                         <ui:SettingCard Icon="&#xE72E;" Header="{ui:Tr Settings.PauseOnLock}"
                                         Description="{ui:Tr Settings.PauseOnLockDesc}">
@@ -855,6 +886,26 @@
                                     <RadioButton Style="{StaticResource Segment}" GroupName="StaticScreenDelay" Tag="10" Checked="StaticScreenDelay_Checked"/>
                                     <RadioButton Style="{StaticResource Segment}" GroupName="StaticScreenDelay" Tag="30" Checked="StaticScreenDelay_Checked"/>
                                     <RadioButton Style="{StaticResource Segment}" GroupName="StaticScreenDelay" Tag="60" Checked="StaticScreenDelay_Checked"/>
+                                </StackPanel>
+                            </Border>
+                        </ui:SettingCard>
+                        <!-- Couleur fixe : seuls le clavier et la souris comptent, avec son propre délai -->
+                        <ui:SettingCard Icon="&#xE790;" Header="{ui:Tr Settings.FixedIdleOff}"
+                                        Description="{ui:Tr Settings.FixedIdleOffDesc}">
+                            <CheckBox x:Name="FixedIdleOffSwitch" Style="{StaticResource Switch}"
+                                      AutomationProperties.Name="{ui:Tr Settings.FixedIdleOff}"
+                                      Checked="FixedIdleOffSwitch_Changed" Unchecked="FixedIdleOffSwitch_Changed"/>
+                        </ui:SettingCard>
+                        <ui:SettingCard Header="{ui:Tr Settings.FixedIdleDelay}" Margin="38,0,0,4"
+                                        IsEnabled="{Binding IsChecked, ElementName=FixedIdleOffSwitch}"
+                                        Description="{ui:Tr Settings.FixedIdleDelayDesc}">
+                            <Border Style="{StaticResource SegmentedHost}">
+                                <StackPanel x:Name="FixedIdleDelaySegments" Orientation="Horizontal">
+                                    <RadioButton Style="{StaticResource Segment}" GroupName="FixedIdleDelay" Tag="1" Checked="FixedIdleDelay_Checked"/>
+                                    <RadioButton Style="{StaticResource Segment}" GroupName="FixedIdleDelay" Tag="5" Checked="FixedIdleDelay_Checked"/>
+                                    <RadioButton Style="{StaticResource Segment}" GroupName="FixedIdleDelay" Tag="10" Checked="FixedIdleDelay_Checked"/>
+                                    <RadioButton Style="{StaticResource Segment}" GroupName="FixedIdleDelay" Tag="30" Checked="FixedIdleDelay_Checked"/>
+                                    <RadioButton Style="{StaticResource Segment}" GroupName="FixedIdleDelay" Tag="60" Checked="FixedIdleDelay_Checked"/>
                                 </StackPanel>
                             </Border>
                         </ui:SettingCard>

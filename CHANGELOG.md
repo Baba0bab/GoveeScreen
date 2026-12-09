@@ -13,6 +13,12 @@ All notable changes to this project are documented here. The format follows [Kee
   - *Analysis precision*: size of the reduced image that is analyzed, *Low*, *Normal* (as before, about 120 px wide), *High* or *Very high* (about 480 px wide, 16 times more pixels). Higher finds black bars and small colored areas more accurately, at a higher GPU/CPU cost; the average color does not change, the reduced image is already an exact average of the screen.
   - *Black bars*: *Off*, *Top and bottom* (as before) or *All sides*, which also leaves out the bars on the left and right (a 4:3 picture on a wide screen). The *black level*, the share of black pixels for a *black line* and the *maximum bar size* can be set.
   - *Screen weights*: with several displays selected, how much each one counts in the color, from 10 % to 100 % (all at 100 % by default, as before). Applies to the average and the dominant color.
+- *Settings → Lamp power* chooses what GoveeScreen does with the lamp. The defaults keep the earlier behavior.
+  - *When GoveeScreen starts*: turn the lamp on, only if it is already on (otherwise GoveeScreen starts paused and leaves it off), or start paused without touching it.
+  - *When paused*: turn the lamp off, or keep the current color. With *Pause on lock*, locking Windows still turns it off. The *Pause* button's tooltip says which one applies.
+  - *When GoveeScreen closes*: turn the lamp off, leave it as it is, or restore its previous state (on or off, color or white, brightness), read from the lamp at startup before GoveeScreen controls it (a scene from the Govee app is not restored). A lamp that GoveeScreen never controlled (still paused since it started) is left alone.
+- *Display → Fixed color*: save your own colors with *+* after the ready-made ones (up to 20); right-click one to remove it.
+- *Settings → Inactivity → Turn the fixed color off when idle*, with its own delay: the fixed color no longer follows the still-screen setting. Existing settings carry over (same on/off and delay as the still-screen setting).
 
 ### Changed
 - Tray menu → *Intensity*: 50 %, 100 % and 200 % set the intensity slider, *Max* turns fixed brightness on; no entry is ticked for another intensity.

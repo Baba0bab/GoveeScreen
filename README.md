@@ -36,10 +36,11 @@ GoveeScreen reads the color of your screen and sends it to a Govee light over yo
 - **Lamp discovery**: finds the Govee lights on your network (multicast) and tests the connection.
 - **Several displays**: the lamp follows one display or the combined colors of several (each counts the same, or with a weight you choose), with the monitors' real model names.
 - **Full screen first**: optionally, when a game or a video is in full screen, the lamp follows only its display; with several full-screen apps, the one used last wins, or the app type (game, video, other) or a display order you choose.
-- **Fixed color**: instead of the screen, the lamp can keep a color of your choice (ready-made, custom or a white from warm to cool, with its own brightness) or stay off. Combined with *full screen first*, the lamp lights up only for games and videos in full screen, then goes back to the fixed color.
+- **Fixed color**: instead of the screen, the lamp can keep a color of your choice (ready-made, your own saved colors, custom or a white from warm to cool, with its own brightness) or stay off. Combined with *full screen first*, the lamp lights up only for games and videos in full screen, then goes back to the fixed color.
 - **Rendering**: intensity from 10 % to 400 % with a minimum and a maximum brightness, or a fixed brightness; color correction (saturation, gamma, full color, white balance); transition duration and send threshold. The defaults keep the screen's colors as they are.
 - **Session lock**: optionally pause and turn the lamp off when you lock Windows, and turn it back on as soon as the lock screen lights up.
-- **Idle screen**: optionally turn the lamp off when the picture has not changed and nobody has touched the keyboard or mouse for a while (10 minutes by default); it turns back on at the next change.
+- **Idle screen**: optionally turn the lamp off when the picture has not changed and nobody has touched the keyboard or mouse for a while (10 minutes by default); it turns back on at the next change. The fixed color has its own setting, based on the keyboard and mouse only.
+- **Lamp power**: choose whether GoveeScreen turns the lamp on when it starts (always, only if it is already on, or not at all), turns it off when paused or keeps the color, and turns it off, leaves it or restores its previous state when it closes.
 - **System tray**: pause, intensity and display from the tray menu without opening the window. Hidden, the window is destroyed and the app uses about 70 MB.
 - **Start with Windows**, optionally hidden in the tray.
 - **Automatic updates** from GitHub Releases: small delta downloads, installed when you close the app.
@@ -127,7 +128,8 @@ Releases are published by GitHub Actions when a version tag is pushed, see [docs
 │  ├─ AnalysisSettings.cs analysis: black bars, thumbnail size, display weights
 │  ├─ RenderSettings.cs   rendering: brightness, color correction, smoothing, send thresholds
 │  ├─ SyncEngine.cs       capture → analysis → send loop (max 30 messages/s, only on change)
-│  ├─ FixedColor.cs       fixed color (color, white or off) and display / fixed color selection
+│  ├─ FixedColor.cs       fixed color (color, white or off), saved colors, display / fixed color selection
+│  ├─ LampPower.cs        lamp on start, pause and exit (turn on/off, keep, restore)
 │  ├─ StaticScreenDetector.cs  still screen + no input → lamp off until the next change
 │  ├─ GoveeClient.cs      Govee LAN protocol (UDP 4003 commands, 4001 / 4002 discovery)
 │  ├─ MonitorService.cs   DXGI enumeration and monitor model names

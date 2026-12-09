@@ -23,6 +23,8 @@ public class AppConfig
     public int FixedColorKelvin { get; set; } = Core.FixedColor.DefaultKelvin;
     /// <summary>Luminosité de la couleur fixe (1–100 %).</summary>
     public int FixedColorBrightness { get; set; } = Core.FixedColor.DefaultBrightness;
+    /// <summary>Couleurs personnelles ("#RRGGBB"), après les couleurs prêtes ; null = aucune.</summary>
+    public List<string>? FixedColorCustom { get; set; }
     /// <summary>Plein écran : la lampe ne suit que l'écran de l'application en plein écran.</summary>
     public bool FullscreenSingleScreen { get; set; }
     /// <summary>Plein écran sur un écran non choisi pris en compte aussi.</summary>
@@ -87,6 +89,30 @@ public class AppConfig
     public bool LampOnLockScreen { get; set; } // avec PauseOnLock : lampe rallumée quand l'écran de verrouillage s'allume
     public bool StaticScreenOff { get; set; }          // lampe éteinte quand l'écran ne change plus, rallumée au prochain changement
     public int StaticScreenOffMinutes { get; set; } = 10;
+    /// <summary>
+    /// Couleur fixe : lampe éteinte sans clavier ni souris pendant <see cref="FixedColorIdleMinutes"/>.
+    /// Absents (config d'avant ce réglage) : mêmes valeurs que l'écran figé, voir <see cref="ResolveFixedColorIdle"/>.
+    /// </summary>
+    public bool? FixedColorIdleOff { get; set; }
+    public int? FixedColorIdleMinutes { get; set; }
+
+    // ===== Allumage de la lampe (voir LampPower) : valeurs par défaut = comportement d'origine =====
+    /// <summary>Au démarrage : "on" (allumer), "ifon" (seulement si elle est allumée) ou "paused".</summary>
+    public string LampOnStart { get; set; } = "on";
+    /// <summary>Pause manuelle : "off" (éteindre) ou "keep" (garder la couleur).</summary>
+    public string LampOnPause { get; set; } = "off";
+    /// <summary>À la fermeture : "off" (éteindre), "keep" (laisser telle quelle) ou "restore" (état d'avant).</summary>
+    public string LampOnExit { get; set; } = "off";
+
+    /// <summary>
+    /// L'extinction de la couleur fixe se réglait avec celle de l'écran figé : sans réglage propre,
+    /// elle en reprend les valeurs, puis elles sont indépendantes.
+    /// </summary>
+    public void ResolveFixedColorIdle()
+    {
+        FixedColorIdleOff ??= StaticScreenOff;
+        FixedColorIdleMinutes ??= StaticScreenOffMinutes;
+    }
     public bool AppUpdateCheck { get; set; } = true;         // recherche au démarrage puis toutes les 12 h
     public bool AppUpdateAutoInstall { get; set; } = true;   // installation à la fermeture (ou au démarrage suivant)
     public bool AppUpdatePrerelease { get; set; }            // inclure les préversions (bêta)
