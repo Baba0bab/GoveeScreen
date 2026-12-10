@@ -855,6 +855,25 @@
                                 <ComboBoxItem Tag="restore" Content="{ui:Tr Settings.LampOnExitRestore}"/>
                             </ComboBox>
                         </ui:SettingCard>
+                        <!-- Écrans choisis tous éteints ou débranchés (ScreenSources) -->
+                        <ui:SettingCard Icon="&#xE7F4;" Header="{ui:Tr Settings.ScreensAway}"
+                                        Description="{ui:Tr Settings.ScreensAwayDesc}">
+                            <ComboBox x:Name="ScreensAwayCombo" Width="230"
+                                      AutomationProperties.Name="{ui:Tr Settings.ScreensAway}"
+                                      SelectionChanged="LampPowerCombo_SelectionChanged">
+                                <ComboBoxItem Tag="off" Content="{ui:Tr Settings.LampTurnOff}"/>
+                                <ComboBoxItem Tag="others" Content="{ui:Tr Settings.ScreensAwayOthers}"/>
+                                <ComboBoxItem Tag="fixed" Content="{ui:Tr Settings.ScreensAwayFixed}"/>
+                                <ComboBoxItem Tag="keep" Content="{ui:Tr Settings.ScreensAwayKeep}"/>
+                            </ComboBox>
+                        </ui:SettingCard>
+                        <!-- Sous-option : écrans éteints que Windows garde dans le bureau (DDC/CI) -->
+                        <ui:SettingCard Header="{ui:Tr Settings.DetectScreensOff}" Margin="38,0,0,4"
+                                        Description="{ui:Tr Settings.DetectScreensOffDesc}">
+                            <CheckBox x:Name="DetectScreensOffSwitch" Style="{StaticResource Switch}"
+                                      AutomationProperties.Name="{ui:Tr Settings.DetectScreensOff}"
+                                      Checked="DetectScreensOffSwitch_Changed" Unchecked="DetectScreensOffSwitch_Changed"/>
+                        </ui:SettingCard>
 
                         <TextBlock Text="{ui:Tr Settings.Lock}" Style="{StaticResource SectionHeader}"/>
                         <ui:SettingCard Icon="&#xE72E;" Header="{ui:Tr Settings.PauseOnLock}"

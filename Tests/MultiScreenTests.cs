@@ -167,7 +167,7 @@ public class FullscreenFocusTests
         var game = Candidate("A", 0, lastActive: 5, zOrder: 1);
         var video = Candidate("B", 1, lastActive: 9, zOrder: 2);
 
-        Assert.Equal("B", FullscreenFocus.Choose(new[] { game, video }, Policy(FullscreenPriority.ActiveApp))?.DeviceName);
+        Assert.Equal("B", FullscreenFocus.Choose(new[] { game, video }, Policy(FullscreenPriority.ActiveApp))?.Screen);
     }
 
     [Fact]
@@ -176,7 +176,7 @@ public class FullscreenFocusTests
         var below = Candidate("A", 0, lastActive: 0, zOrder: 7);
         var above = Candidate("B", 1, lastActive: 0, zOrder: 3);
 
-        Assert.Equal("B", FullscreenFocus.Choose(new[] { below, above }, Policy(FullscreenPriority.ActiveApp))?.DeviceName);
+        Assert.Equal("B", FullscreenFocus.Choose(new[] { below, above }, Policy(FullscreenPriority.ActiveApp))?.Screen);
     }
 
     [Fact]
@@ -186,9 +186,9 @@ public class FullscreenFocusTests
         var game = Candidate("B", 1, lastActive: 1, zOrder: 2, AppCategory.Game);
         var candidates = new[] { video, game };
 
-        Assert.Equal("B", FullscreenFocus.Choose(candidates, Policy(FullscreenPriority.AppType))?.DeviceName);
+        Assert.Equal("B", FullscreenFocus.Choose(candidates, Policy(FullscreenPriority.AppType))?.Screen);
         var videoFirst = new[] { AppCategory.Video, AppCategory.Game, AppCategory.Other };
-        Assert.Equal("A", FullscreenFocus.Choose(candidates, Policy(FullscreenPriority.AppType, videoFirst))?.DeviceName);
+        Assert.Equal("A", FullscreenFocus.Choose(candidates, Policy(FullscreenPriority.AppType, videoFirst))?.Screen);
     }
 
     [Fact]
@@ -197,7 +197,7 @@ public class FullscreenFocusTests
         var first = Candidate("A", 0, lastActive: 2, zOrder: 1, AppCategory.Video);
         var second = Candidate("B", 1, lastActive: 8, zOrder: 2, AppCategory.Video);
 
-        Assert.Equal("B", FullscreenFocus.Choose(new[] { first, second }, Policy(FullscreenPriority.AppType))?.DeviceName);
+        Assert.Equal("B", FullscreenFocus.Choose(new[] { first, second }, Policy(FullscreenPriority.AppType))?.Screen);
     }
 
     [Fact]
@@ -208,7 +208,7 @@ public class FullscreenFocusTests
 
         var chosen = FullscreenFocus.Choose(new[] { a, b }, Policy(FullscreenPriority.ScreenOrder, null, @"\\.\DISPLAY3", @"\\.\DISPLAY1"));
 
-        Assert.Equal(@"\\.\DISPLAY3", chosen?.DeviceName);
+        Assert.Equal(@"\\.\DISPLAY3", chosen?.Screen);
     }
 
     [Fact]
@@ -219,7 +219,7 @@ public class FullscreenFocusTests
 
         var chosen = FullscreenFocus.Choose(new[] { unlisted, listed }, Policy(FullscreenPriority.ScreenOrder, null, @"\\.\display2"));
 
-        Assert.Equal(@"\\.\DISPLAY2", chosen?.DeviceName);
+        Assert.Equal(@"\\.\DISPLAY2", chosen?.Screen);
     }
 
     [Theory]

@@ -96,6 +96,8 @@ public partial class MainWindow : Window
         SelectComboTag(LampOnStartCombo, LampPower.FormatStart(LampPower.ParseStart(_app.Config.LampOnStart)));
         SelectComboTag(LampOnPauseCombo, LampPower.FormatPause(LampPower.ParsePause(_app.Config.LampOnPause)));
         SelectComboTag(LampOnExitCombo, LampPower.FormatExit(LampPower.ParseExit(_app.Config.LampOnExit)));
+        SelectComboTag(ScreensAwayCombo, ScreenSources.FormatAway(_app.ScreensAway));
+        DetectScreensOffSwitch.IsChecked = _app.Config.DetectScreensOff;
         AppUpdateCheckSwitch.IsChecked = _app.Config.AppUpdateCheck;
         AppUpdateAutoInstallSwitch.IsChecked = _app.Config.AppUpdateAutoInstall;
         AppUpdatePrereleaseSwitch.IsChecked = _app.Config.AppUpdatePrerelease;
@@ -1217,7 +1219,7 @@ public partial class MainWindow : Window
     {
         if (_updatingUi || sender is not Slider { Tag: MonitorInfo monitor })
             return;
-        _app.SetAnalysis(_app.Analysis.WithWeight(monitor.DeviceName, (int)Math.Round(e.NewValue)));
+        _app.SetAnalysis(_app.Analysis.WithWeight(monitor, (int)Math.Round(e.NewValue)));
     }
 
     /// <summary>Contrôles de l'analyse (page Écran) depuis l'analyse en cours.</summary>
@@ -1305,7 +1307,7 @@ public partial class MainWindow : Window
         {
             if (card.Content is not StackPanel { Children: [Slider { Tag: MonitorInfo monitor } slider, TextBlock text] })
                 continue;
-            int weight = analysis.WeightOf(monitor.DeviceName);
+            int weight = analysis.WeightOf(monitor);
             slider.Value = weight;
             text.Text = Loc.T("Display.PercentValue", weight);
             card.IsEnabled = several && _app.SelectedMonitors.Contains(monitor);
@@ -1542,6 +1544,14 @@ public partial class MainWindow : Window
             _app.SetLampOnPause(LampPower.ParsePause(tag));
         else if (combo == LampOnExitCombo)
             _app.SetLampOnExit(LampPower.ParseExit(tag));
+        else if (combo == ScreensAwayCombo)
+            _app.SetScreensAway(ScreenSources.ParseAway(tag));
+    }
+
+    private void DetectScreensOffSwitch_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_updatingUi)
+            _app.SetDetectScreensOff(DetectScreensOffSwitch.IsChecked == true);
     }
 
     /// <summary>Choisit l'élément d'une liste par son Tag (le premier si aucun ne correspond).</summary>
@@ -1722,6 +1732,9 @@ public partial class MainWindow : Window
             EngineStatus.Idle => ("NeutralBrush", Loc.T("Status.Idle"),
                 Loc.T(_app.UsesFixedColor && _app.Focus is null ? "Status.IdleFixedDetail" : "Status.IdleDetail")),
             EngineStatus.CaptureError => ("DangerBrush", Loc.T("Status.CaptureError"), Loc.T("Status.Retrying")),
+            EngineStatus.NoMonitor when _app.ChosenScreensAway =>
+                ("WarningBrush", Loc.T("Status.ScreensAway"),
+                    Loc.T(_app.KeepsLampWhileAway ? "Status.ScreensAwayKeepDetail" : "Status.ScreensAwayDetail")),
             EngineStatus.NoMonitor => ("WarningBrush", Loc.T("Status.NoMonitor"), Loc.T("Status.NoMonitorDetail")),
             _ => ("WarningBrush", Loc.T("Status.Starting"), " ")
         };
@@ -1735,7 +1748,7 @@ public partial class MainWindow : Window
         if (_app.Focus is { } focus && status == EngineStatus.Active)
             detail = Loc.T("Status.FullscreenDetail", focus.AppName.Length > 0 ? focus.AppName : Loc.T("Status.FullscreenApp"), detail);
         HeroDetailText.Text = detail;
-        string title = AppController.StatusTitle(status);
+        string title = _app.StatusTitle(status);
         SidebarStatusText.Text = title;
         SidebarStatusDetail.Text = monitorName;
         SidebarSwatchHost.ToolTip = $"{title} — {monitorName}";

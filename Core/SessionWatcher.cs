@@ -6,8 +6,9 @@ namespace GoveeScreenV2.Core;
 /// <summary>
 /// Verrouillage de la session et alimentation de l'écran, reçus par une fenêtre Win32 invisible :
 /// notifications WTS (verrouillage, déverrouillage) et paramètre d'alimentation
-/// GUID_CONSOLE_DISPLAY_STATE (écran allumé, atténué ou éteint). Comme pour l'icône de la zone
-/// de notification, pas de HwndSource : il démarrerait le moteur de rendu WPF.
+/// GUID_CONSOLE_DISPLAY_STATE (écran allumé, atténué ou éteint), changements d'affichage
+/// (WM_DISPLAYCHANGE, envoyé à toutes les fenêtres de premier niveau, même cachées). Comme pour
+/// l'icône de la zone de notification, pas de HwndSource : il démarrerait le moteur de rendu WPF.
 /// </summary>
 public sealed class SessionWatcher : IDisposable
 {
@@ -75,6 +76,7 @@ public sealed class SessionWatcher : IDisposable
     private const int WS_EX_TOOLWINDOW = 0x80;
     private const int WM_WTSSESSION_CHANGE = 0x02B1, WTS_SESSION_LOCK = 7, WTS_SESSION_UNLOCK = 8;
     private const int WM_POWERBROADCAST = 0x0218, PBT_POWERSETTINGCHANGE = 0x8013;
+    private const int WM_DISPLAYCHANGE = 0x007E;
     private const int NOTIFY_FOR_THIS_SESSION = 0, DEVICE_NOTIFY_WINDOW_HANDLE = 0;
     private static Guid ConsoleDisplayState = new("6FE69556-704A-47A0-8F24-C28D936FDA47");
 
@@ -92,6 +94,12 @@ public sealed class SessionWatcher : IDisposable
 
     /// <summary>L'écran s'allume (true) ou s'éteint (false) ; atténué compte comme allumé.</summary>
     public event Action<bool>? DisplayPowerChanged;
+
+    /// <summary>
+    /// Écran branché ou débranché, résolution ou disposition changée. Windows en envoie souvent
+    /// plusieurs d'affilée pendant une reconfiguration : à regrouper avant de relire les écrans.
+    /// </summary>
+    public event Action? DisplaysChanged;
 
     public SessionWatcher()
     {
@@ -130,6 +138,11 @@ public sealed class SessionWatcher : IDisposable
                     _dispatcher.BeginInvoke(() => Unlocked?.Invoke());
                     break;
             }
+            return IntPtr.Zero;
+        }
+        if (msg == WM_DISPLAYCHANGE)
+        {
+            _dispatcher.BeginInvoke(() => DisplaysChanged?.Invoke());
             return IntPtr.Zero;
         }
         if (msg == WM_POWERBROADCAST && (int)(long)wParam == PBT_POWERSETTINGCHANGE)

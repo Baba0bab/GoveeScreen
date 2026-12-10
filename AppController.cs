@@ -40,10 +40,23 @@ public sealed class AppController : IDisposable
     public AppUpdater Updater { get; }
     public List<MonitorInfo> Monitors { get; private set; } = new();
     /// <summary>
-    /// Écrans dont la couleur est combinée, dans l'ordre de <see cref="Monitors"/> ; vide avec la
-    /// couleur fixe (exclusifs), jamais vide sinon s'il y a un écran.
+    /// Écrans choisis, dans l'ordre de <see cref="Monitors"/> (éteints compris) ; vide avec la
+    /// couleur fixe (exclusifs) ou quand les écrans choisis sont tous débranchés.
     /// </summary>
     public IReadOnlyList<MonitorInfo> SelectedMonitors { get; private set; } = Array.Empty<MonitorInfo>();
+
+    /// <summary>Ce que suit le moteur : écrans choisis allumés, ou réglage « écrans choisis éteints ».</summary>
+    private EngineSources _sources = new(Array.Empty<MonitorInfo>(), Array.Empty<MonitorInfo>(), false, false, false);
+
+    /// <summary>Écrans éteints que Windows garde dans le bureau (DDC/CI).</summary>
+    private readonly ScreenPowerMonitor _screenPower = new();
+
+    /// <summary>Windows n'a pas mis les écrans en veille (économie d'énergie, verrouillage).</summary>
+    private bool _displaysOn = true;
+
+    /// <summary>Filet de sécurité si le message de Windows sur les écrans a manqué : disposition du bureau relue.</summary>
+    private readonly DispatcherTimer _desktopWatch = new() { Interval = TimeSpan.FromSeconds(2) };
+    private string? _desktopSignature;
 
     /// <summary>La couleur fixe remplace les écrans.</summary>
     public bool UsesFixedColor => Config.FixedColorSelected;
@@ -111,11 +124,28 @@ public sealed class AppController : IDisposable
         _session.Locked += OnSessionLocked;
         _session.Unlocked += OnSessionUnlocked;
         _session.DisplayPowerChanged += OnDisplayPowerChanged;
+        // Écran branché ou débranché ; filets de sécurité si le message de Windows a manqué :
+        // déverrouillage, écran rallumé, capture en échec
+        _session.DisplaysChanged += () => ScheduleMonitorCheck(restart: true);
+        _session.Unlocked += () => ScheduleMonitorCheck(restart: false);
+        _session.DisplayPowerChanged += on =>
+        {
+            if (on)
+                ScheduleMonitorCheck(restart: false);
+            // Écrans en veille : plus interrogés (une question pourrait en réveiller certains)
+            _displaysOn = on;
+            UpdateScreenPolling();
+        };
+        _monitorCheck.Tick += (_, _) => CheckMonitors();
+        _desktopWatch.Tick += (_, _) => WatchDesktop();
+        _screenPower.Changed += () => _dispatcher.BeginInvoke(OnScreenPowerChanged);
 
         // Fermeture de session Windows : les fenêtres se ferment sans que ce soit un retour en zone de notification
         Application.Current.SessionEnding += (_, _) => _exiting = true;
 
         LoadMonitors();
+        _desktopSignature = MonitorService.DesktopSignature();
+        _desktopWatch.Start();
         SetStatus(EngineStatus.Starting);
     }
 
@@ -243,6 +273,8 @@ public sealed class AppController : IDisposable
             return;
         _exiting = true;
         _appUpdateTimer.Stop();
+        _monitorCheck.Stop();
+        _desktopWatch.Stop();
         if (_deferredSave.IsEnabled)
         {
             _deferredSave.Stop();
@@ -322,6 +354,7 @@ public sealed class AppController : IDisposable
         Govee.Dispose();
         _tray.Dispose();
         _session.Dispose();
+        _screenPower.Dispose();
     }
 
     // ===== Pause, intensité =====
@@ -449,8 +482,11 @@ public sealed class AppController : IDisposable
     {
         if (!_lockPaused || !Config.LampOnLockScreen)
             return;
-        // Couleur fixe « éteinte » : la lampe ne s'allume que pour un plein écran
-        if (on && UsesFixedColor && FixedColor.Mode == FixedColorMode.Off)
+        // Couleur fixe « éteinte » : la lampe ne s'allume que pour un plein écran ; aucun écran à
+        // suivre (écrans choisis éteints ou débranchés) : elle attend le retour d'un écran
+        if (on && (_sources.UseFixedColor
+                ? FixedColor.Mode == FixedColorMode.Off
+                : _sources.Selected.Count == 0 && !_sources.KeepLamp))
             return;
         if (on)
             Govee.TurnOn();
@@ -460,26 +496,207 @@ public sealed class AppController : IDisposable
 
     // ===== Écrans, capture =====
 
-    public void LoadMonitors()
+    /// <summary>Relit la liste des écrans (démarrage, « Actualiser ») et reprend les écrans choisis branchés.</summary>
+    public void LoadMonitors() => ApplyMonitors(MonitorService.GetMonitors());
+
+    /// <summary>Regroupe les changements d'affichage : la liste est relue une fois l'affichage stabilisé.</summary>
+    private readonly DispatcherTimer _monitorCheck = new() { Interval = TimeSpan.FromSeconds(1) };
+
+    /// <summary>Lectures de la liste des écrans en échec d'affilée (affichage en pleine reconfiguration).</summary>
+    private int _monitorCheckFailures;
+
+    private const int MaxMonitorCheckRetries = 5;
+
+    /// <param name="restart">Repousse une lecture déjà prévue (Windows envoie ses messages en rafale).</param>
+    private void ScheduleMonitorCheck(bool restart)
     {
-        Monitors = MonitorService.GetMonitors();
+        if (_exiting)
+            return;
+        if (restart)
+            _monitorCheck.Stop();
+        if (!_monitorCheck.IsEnabled)
+            _monitorCheck.Start();
+    }
+
+    /// <summary>Écran branché ou débranché, résolution changée : liste des écrans et capture mises à jour.</summary>
+    private void CheckMonitors()
+    {
+        _monitorCheck.Stop();
+        List<MonitorInfo> monitors;
+        try
+        {
+            monitors = MonitorService.GetMonitors();
+        }
+        catch
+        {
+            // Pilote en pleine reconfiguration : nouvel essai une seconde plus tard
+            if (++_monitorCheckFailures <= MaxMonitorCheckRetries)
+                _monitorCheck.Start();
+            return;
+        }
+        _monitorCheckFailures = 0;
+        if (!monitors.SequenceEqual(Monitors))
+            ApplyMonitors(monitors);
+    }
+
+    /// <summary>Disposition du bureau changée sans message de Windows : la liste des écrans est relue.</summary>
+    private void WatchDesktop()
+    {
+        string signature;
+        try
+        {
+            signature = MonitorService.DesktopSignature();
+        }
+        catch
+        {
+            return;
+        }
+        if (signature == _desktopSignature)
+            return;
+        _desktopSignature = signature;
+        ScheduleMonitorCheck(restart: true);
+    }
+
+    private void ApplyMonitors(List<MonitorInfo> monitors)
+    {
+        Monitors = monitors;
+        UpgradeMonitorRefs();
         if (Config.FixedColorSelected)
         {
             ApplySource(Array.Empty<MonitorInfo>(), fixedColor: true, save: false);
             return;
         }
+        // Écrans choisis tous débranchés : aucun écran suivi, la lampe s'éteint jusqu'au retour de
+        // l'un d'eux. Aucun choix enregistré (ou seulement des noms Windows d'avant les identifiants,
+        // tous absents) : le premier écran, sans l'enregistrer.
         var selected = RememberedMonitors().ToList();
-        if (selected.Count == 0 && Monitors.Count > 0)
+        if (selected.Count == 0 && Config.MonitorIds is null && Monitors.Count > 0)
             selected.Add(Monitors[0]);
         ApplySource(selected, fixedColor: false, save: false);
     }
 
+    /// <summary>
+    /// Écrans choisis enregistrés : identifiants matériels, écrans débranchés compris, ou noms
+    /// Windows d'une config d'avant les identifiants.
+    /// </summary>
+    private List<string> SavedScreens() =>
+        Config.MonitorIds
+        ?? Config.MonitorDeviceNames
+        ?? (Config.MonitorDeviceName is { } single ? new List<string> { single } : new List<string>());
+
     /// <summary>Écrans choisis enregistrés (gardés pendant la couleur fixe), parmi ceux branchés.</summary>
     private IReadOnlyList<MonitorInfo> RememberedMonitors()
     {
-        var wanted = Config.MonitorDeviceNames
-                     ?? (Config.MonitorDeviceName is { } single ? new List<string> { single } : new List<string>());
-        return Monitors.Where(m => wanted.Contains(m.DeviceName, StringComparer.OrdinalIgnoreCase)).ToList();
+        var saved = SavedScreens();
+        return Monitors.Where(m => saved.Any(entry => MonitorRefs.Matches(entry, m))).ToList();
+    }
+
+    /// <summary>
+    /// Les écrans choisis sont tous éteints ou débranchés : le réglage « Écrans choisis éteints »
+    /// s'applique jusqu'au retour de l'un d'eux.
+    /// </summary>
+    public bool ChosenScreensAway => _sources.Away && Config.MonitorIds is { Count: > 0 };
+
+    /// <summary>Écrans choisis éteints ou débranchés, et la lampe garde sa couleur en attendant.</summary>
+    public bool KeepsLampWhileAway => ChosenScreensAway && _sources.KeepLamp;
+
+    public ScreensAwayAction ScreensAway => ScreenSources.ParseAway(Config.ScreensAway);
+
+    public void SetScreensAway(ScreensAwayAction action)
+    {
+        Config.ScreensAway = ScreenSources.FormatAway(action);
+        Config.Save();
+        UpdateScreenPolling();
+        RefreshSources();
+    }
+
+    public void SetDetectScreensOff(bool detect)
+    {
+        Config.DetectScreensOff = detect;
+        Config.Save();
+        UpdateScreenPolling();   // arrêtées : les écrans comptent comme allumés (Changed suit)
+    }
+
+    /// <summary>
+    /// Écrans interrogés : les écrans choisis, et tous si les autres écrans prennent le relais.
+    /// Aucun avec la couleur fixe, l'option désactivée ou les écrans en veille.
+    /// </summary>
+    private void UpdateScreenPolling()
+    {
+        IReadOnlyList<MonitorInfo> polled =
+            !Config.DetectScreensOff || UsesFixedColor || !_displaysOn || _exiting ? Array.Empty<MonitorInfo>()
+            : ScreensAway == ScreensAwayAction.FollowOthers ? Monitors
+            : SelectedMonitors;
+        _screenPower.SetScreens(Monitors, polled);
+    }
+
+    /// <summary>Calcule ce que suit le moteur ; false si rien n'a changé.</summary>
+    private bool UpdateSources()
+    {
+        var sources = ScreenSources.Choose(Monitors, SelectedMonitors, UsesFixedColor, ScreensAway, _screenPower.IsOff);
+        bool same = sources.UseFixedColor == _sources.UseFixedColor && sources.KeepLamp == _sources.KeepLamp &&
+                    sources.Away == _sources.Away && sources.All.SequenceEqual(_sources.All) &&
+                    sources.Selected.SequenceEqual(_sources.Selected);
+        _sources = sources;
+        return !same;
+    }
+
+    private void PushSources() =>
+        Engine.SetMonitors(_sources.All, _sources.Selected, _sources.UseFixedColor ? FixedColor : null, _sources.KeepLamp);
+
+    /// <summary>Un écran choisi s'est éteint ou rallumé, ou le réglage a changé.</summary>
+    private void RefreshSources()
+    {
+        if (_exiting || !UpdateSources())
+            return;
+        PushSources();
+        _window?.SyncMonitors();
+        SetStatus(Status);
+    }
+
+    private void OnScreenPowerChanged() => RefreshSources();
+
+    /// <summary>
+    /// Écrans que la config désigne par leur nom Windows (config d'avant les identifiants, ou écran
+    /// débranché depuis) et désormais branchés : rangés sous leur identifiant, qui les suit même
+    /// renumérotés. Écrans choisis, ordre du plein écran et poids.
+    /// </summary>
+    private void UpgradeMonitorRefs()
+    {
+        bool changed = false;
+
+        var saved = SavedScreens();
+        if (Config.MonitorIds is not null || saved.Any(entry => MonitorRefs.Find(entry, Monitors) is not null))
+        {
+            var ids = MonitorRefs.Upgrade(saved, Monitors);
+            if (Config.MonitorIds is null || !ids.SequenceEqual(Config.MonitorIds))
+            {
+                Config.MonitorIds = ids;
+                changed = true;
+            }
+        }
+
+        if (Config.FullscreenScreenOrder is { } order)
+        {
+            var upgraded = MonitorRefs.Upgrade(order, Monitors);
+            if (!upgraded.SequenceEqual(order))
+            {
+                Config.FullscreenScreenOrder = upgraded;
+                Engine.Fullscreen = BuildFullscreenPolicy(Config);
+                changed = true;
+            }
+        }
+
+        var weights = Analysis with { MonitorWeights = MonitorRefs.Upgrade(Analysis.MonitorWeights, Monitors) };
+        if (!weights.SameAs(Analysis))
+        {
+            Engine.Analysis = weights;
+            weights.WriteTo(Config);
+            changed = true;
+        }
+
+        if (changed)
+            Config.Save();
     }
 
     /// <summary>Ajoute ou retire un écran ; retirer le dernier passe à la couleur fixe.</summary>
@@ -516,15 +733,23 @@ public sealed class AppController : IDisposable
         var previous = SelectedMonitors;
         SelectedMonitors = selected;
         Config.FixedColorSelected = fixedColor;
-        Engine.SetMonitors(Monitors, selected, fixedColor ? FixedColor : null);
+        UpdateScreenPolling();
+        UpdateSources();
+        PushSources();
         if (save)
         {
             // Couleur fixe : les écrans d'avant restent enregistrés (on y revient en la décochant),
-            // même s'ils n'avaient jamais été enregistrés (choix par défaut)
+            // même s'ils n'avaient jamais été enregistrés (choix par défaut). Les écrans choisis
+            // débranchés le restent aussi : ils reviennent avec leur écran.
             var remembered = selected.Count > 0 ? selected : previous;
             if (remembered.Count > 0)
             {
-                Config.MonitorDeviceNames = remembered.Select(m => m.DeviceName).ToList();
+                var ids = remembered.Select(m => m.Id).ToList();
+                foreach (var entry in SavedScreens())
+                    if (MonitorRefs.Find(entry, Monitors) is null && !ids.Contains(entry, StringComparer.OrdinalIgnoreCase))
+                        ids.Add(entry);
+                Config.MonitorIds = ids;
+                Config.MonitorDeviceNames = remembered.Select(m => m.DeviceName).ToList();   // versions précédentes
                 Config.MonitorDeviceName = remembered[0].DeviceName;   // lu par les versions sans multi-écran
             }
             Config.Save();
@@ -584,7 +809,7 @@ public sealed class AppController : IDisposable
     /// </summary>
     private void ApplyFixedColor()
     {
-        if (UsesFixedColor)
+        if (_sources.UseFixedColor)
             Engine.SetFixedColor(FixedColor);
         _deferredSave.Stop();
         _deferredSave.Start();
@@ -608,15 +833,17 @@ public sealed class AppController : IDisposable
     {
         if (followFocus && Focus is { } focus)
             return focus.Monitor.Name;
-        if (UsesFixedColor)
-            return Loc.T("Display.FixedColor");
-        if (SelectedMonitors.Count == 0)
-            return Loc.T("Status.NoMonitorSelected");
-        if (SelectedMonitors.Count == 1)
-            return SelectedMonitors[0].Name;
-        if (SelectedMonitors.Count == Monitors.Count)
-            return Loc.T("Display.AllScreens", SelectedMonitors.Count);
-        return string.Join(" + ", SelectedMonitors.Select(m => m.Name));
+        if (_sources.UseFixedColor)
+            return Loc.T("Display.FixedColor");   // choisie, ou écrans choisis éteints
+        // Écrans choisis allumés, ou les autres écrans quand ils prennent le relais
+        var followed = _sources.Selected;
+        if (followed.Count == 0)
+            return Loc.T("Status.NoMonitor");   // écrans choisis éteints ou débranchés, ou aucun écran
+        if (followed.Count == 1)
+            return followed[0].Name;
+        if (followed.Count == Monitors.Count)
+            return Loc.T("Display.AllScreens", followed.Count);
+        return string.Join(" + ", followed.Select(m => m.Name));
     }
 
     // ===== Plein écran =====
@@ -674,7 +901,7 @@ public sealed class AppController : IDisposable
         return Monitors
             .OrderBy(m =>
             {
-                int i = order.FindIndex(d => string.Equals(d, m.DeviceName, StringComparison.OrdinalIgnoreCase));
+                int i = order.FindIndex(entry => MonitorRefs.Matches(entry, m));
                 return i < 0 ? order.Count + Monitors.IndexOf(m) : i;
             })
             .ToList();
@@ -683,11 +910,11 @@ public sealed class AppController : IDisposable
     public void SetFullscreenScreenOrder(IEnumerable<MonitorInfo> order)
     {
         // Écrans débranchés gardés à la suite : ils retrouvent leur place quand ils reviennent
-        var devices = order.Select(m => m.DeviceName).ToList();
-        foreach (var device in Config.FullscreenScreenOrder ?? new List<string>())
-            if (!devices.Contains(device, StringComparer.OrdinalIgnoreCase))
-                devices.Add(device);
-        Config.FullscreenScreenOrder = devices;
+        var ids = order.Select(m => m.Id).ToList();
+        foreach (var entry in Config.FullscreenScreenOrder ?? new List<string>())
+            if (MonitorRefs.Find(entry, Monitors) is null && !ids.Contains(entry, StringComparer.OrdinalIgnoreCase))
+                ids.Add(entry);
+        Config.FullscreenScreenOrder = ids;
         ApplyFullscreenPolicy();
     }
 
@@ -858,6 +1085,9 @@ public sealed class AppController : IDisposable
                 LastColor = update;
             }
             SetStatus(update.Status);
+            // Écran choisi disparu sans message de Windows : la liste est relue
+            if (update.Status == EngineStatus.CaptureError)
+                ScheduleMonitorCheck(restart: false);
         });
     }
 
@@ -883,13 +1113,13 @@ public sealed class AppController : IDisposable
         _window?.ApplyStatus();
     }
 
-    public static string StatusTitle(EngineStatus status) => Loc.T(status switch
+    public string StatusTitle(EngineStatus status) => Loc.T(status switch
     {
         EngineStatus.Active => "Status.Active",
         EngineStatus.Paused => "Status.Paused",
         EngineStatus.Idle => "Status.Idle",
         EngineStatus.CaptureError => "Status.CaptureError",
-        EngineStatus.NoMonitor => "Status.NoMonitor",
+        EngineStatus.NoMonitor => ChosenScreensAway ? "Status.ScreensAway" : "Status.NoMonitor",
         EngineStatus.Fixed => "Status.FixedOn",
         EngineStatus.FixedOff => "Status.FixedOff",
         _ => "Status.Starting"

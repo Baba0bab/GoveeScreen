@@ -78,6 +78,7 @@ public sealed class SyncEngine : IDisposable
     private IReadOnlyList<MonitorInfo> _allMonitors = Array.Empty<MonitorInfo>();
     private IReadOnlyList<MonitorInfo> _selectedMonitors = Array.Empty<MonitorInfo>();
     private FixedColor? _fixedColor;                   // couleur fixe utilisée quand aucun écran n'est choisi
+    private bool _keepLamp;                            // aucun écran suivi : la lampe garde sa couleur au lieu de s'éteindre
     private readonly object _monitorLock = new();
     private bool _monitorsChanged;
     private bool _fixedChanged;                        // couleur fixe modifiée par l'utilisateur
@@ -220,13 +221,16 @@ public sealed class SyncEngine : IDisposable
     /// <param name="all">Tous les écrans (un plein écran sur un écran non choisi peut compter).</param>
     /// <param name="selected">Écrans dont la couleur est combinée ; vide avec <paramref name="fixedColor"/> = couleur fixe.</param>
     /// <param name="fixedColor">Couleur fixe, quand elle remplace les écrans (sinon null).</param>
-    public void SetMonitors(IReadOnlyList<MonitorInfo> all, IReadOnlyList<MonitorInfo> selected, FixedColor? fixedColor = null)
+    /// <param name="keepLamp">Ni écran ni couleur fixe : la lampe garde sa couleur au lieu de s'éteindre.</param>
+    public void SetMonitors(IReadOnlyList<MonitorInfo> all, IReadOnlyList<MonitorInfo> selected, FixedColor? fixedColor = null,
+        bool keepLamp = false)
     {
         lock (_monitorLock)
         {
             _allMonitors = all.ToArray();
             _selectedMonitors = selected.ToArray();
             _fixedColor = selected.Count == 0 ? fixedColor : null;
+            _keepLamp = keepLamp;
             _monitorsChanged = true;
         }
         _wake.Set();
@@ -287,6 +291,8 @@ public sealed class SyncEngine : IDisposable
         long lastCheck = 0;
         bool errorReported = false;
         bool recombine = false;                        // écrans suivis changés : couleur à recalculer sans attendre une image
+        bool noScreen = false;                         // lampe éteinte faute d'écran à suivre
+        bool keptLamp = false;                         // aucun écran suivi, lampe laissée telle quelle (keepLamp)
         ResetStaticScreen();
 
         while (_running)
@@ -309,12 +315,13 @@ public sealed class SyncEngine : IDisposable
 
             IReadOnlyList<MonitorInfo> all, selected;
             FixedColor? fixedColor;
-            bool changed, fixedChanged;
+            bool changed, fixedChanged, keepLamp;
             lock (_monitorLock)
             {
                 all = _allMonitors;
                 selected = _selectedMonitors;
                 fixedColor = _fixedColor;
+                keepLamp = _keepLamp;
                 changed = _monitorsChanged;
                 fixedChanged = _fixedChanged;
                 _monitorsChanged = false;
@@ -323,15 +330,27 @@ public sealed class SyncEngine : IDisposable
 
             if (selected.Count == 0 && fixedColor is null)
             {
+                // Aucun écran à suivre (écrans choisis éteints ou débranchés, aucun écran) : la lampe
+                // s'éteint jusqu'au retour d'un écran, une autre lampe choisie aussi ; ou, à la
+                // demande, elle garde sa couleur (rien n'est envoyé)
                 CloseAll(screens);
                 handles = null;
                 SetFocus(null, null);
-                LeaveFixed();
-                if (_powerPending)
-                    SetLamp(true);
+                LeaveFixed(relight: false);
+                ResetStaticScreen();
+                if (!keepLamp && (!noScreen || _powerPending || keptLamp))
+                    SetLamp(false, force: true);
+                keptLamp = keepLamp;
+                noScreen = true;
                 Updated?.Invoke(new EngineUpdate(EngineStatus.NoMonitor, 0, 0, 0, 0));
                 _wake.WaitOne(); // SetMonitors réveille la boucle
                 continue;
+            }
+            if (noScreen)
+            {
+                noScreen = false;
+                keptLamp = false;
+                _powerPending = true;   // retour d'un écran : la lampe se rallume sur son image
             }
 
             // Écrans à capturer, plein écran, bascule capture écran ↔ capture fenêtre. Couleur
@@ -495,7 +514,7 @@ public sealed class SyncEngine : IDisposable
                 if (dominant && !screen.Stats.HasHuesFor(thresholds) && screen.Capturer is { } capturer)
                     Measure(screen, capturer, analysis);
                 measured.Add(screen.Stats);
-                weights.Add(analysis.WeightOf(screen.Monitor.DeviceName));
+                weights.Add(analysis.WeightOf(screen.Monitor));
             }
             var color = FrameAnalyzer.Combine(measured, render.ColorMode, out var combinedAverage, thresholds, weights);
 
@@ -565,14 +584,14 @@ public sealed class SyncEngine : IDisposable
             var category = AppCategory.Other;
             if (policy.Priority == FullscreenPriority.AppType && _classifier.FromWindow(window) is { } app)
                 category = _classifier.Classify(app, policy.AppCategories);
-            candidates.Add(new FullscreenCandidate(monitor.DeviceName, window, IndexOf(all, monitor),
+            candidates.Add(new FullscreenCandidate(monitor.Id, window, IndexOf(all, monitor),
                 _lastActive.GetValueOrDefault(window), state.FullscreenZOrder, category));
         }
         foreach (var window in _lastActive.Keys.Where(w => !stillFullscreen.Contains(w)).ToList())
             _lastActive.Remove(window);
 
         if (FullscreenFocus.Choose(candidates, policy) is not { } chosen ||
-            all.FirstOrDefault(m => m.DeviceName == chosen.DeviceName) is not { } focused)
+            all.FirstOrDefault(m => m.Id == chosen.Screen) is not { } focused)
         {
             // Fin du plein écran avec la couleur fixe : la lampe garde sa couleur un instant
             if (_focus is not null && selected.Count == 0)
@@ -877,7 +896,8 @@ public sealed class SyncEngine : IDisposable
     }
 
     /// <summary>Retour aux écrans (choisis, ou application en plein écran) après la couleur fixe.</summary>
-    private void LeaveFixed()
+    /// <param name="relight">Rallumer la lampe pour la capture (pas quand plus aucun écran n'est suivi).</param>
+    private void LeaveFixed(bool relight = true)
     {
         if (!_fixedActive)
             return;
@@ -887,7 +907,8 @@ public sealed class SyncEngine : IDisposable
         _shownFixed = null;
         _settling = false;
         ResetStaticScreen();
-        SetLamp(true);           // éteinte (couleur « éteinte », inactivité) : rallumée sur l'image
+        if (relight)
+            SetLamp(true);       // éteinte (couleur « éteinte », inactivité) : rallumée sur l'image
         if (smooth)
             _emaRestart = true;  // de la couleur fixe vers la première image, quel que soit le délai de capture
         else

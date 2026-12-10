@@ -1,10 +1,19 @@
 using System.Runtime.InteropServices;
+using Microsoft.Win32;
 using Vortice.DXGI;
 
 namespace GoveeScreenV2.Core;
 
 public record MonitorInfo(string DeviceName, string Name, int AdapterIndex, int OutputIndex, int Width, int Height, bool IsPrimary)
 {
+    private readonly string? _id;
+
+    /// <summary>
+    /// Identifiant matériel stable (<see cref="MonitorIdentity"/>), sous lequel la config range
+    /// l'écran ; son nom Windows (<see cref="DeviceName"/>) s'il n'a pas pu être lu.
+    /// </summary>
+    public string Id { get => _id ?? DeviceName; init => _id = value; }
+
     public string FriendlyName => $"{Name} ({Width}×{Height})";
     public string Resolution => $"{Width} × {Height}";
 
@@ -194,10 +203,13 @@ public static class MonitorService
     [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
     private static extern int DisplayConfigGetDeviceInfo(ref DISPLAYCONFIG_TARGET_DEVICE_NAME requestPacket);
 
-    /// <summary>Nom EDID par device GDI ("\\.\DISPLAY1" → "LG ULTRAGEAR").</summary>
-    private static Dictionary<string, string> GetEdidNames()
+    /// <summary>
+    /// Écran branché sur chaque device GDI ("\\.\DISPLAY1") : nom EDID ("LG ULTRAGEAR", null s'il
+    /// manque) et chemin du périphérique, d'où vient son identifiant matériel.
+    /// </summary>
+    private static Dictionary<string, (string? Name, string Path)> GetTargets()
     {
-        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var map = new Dictionary<string, (string? Name, string Path)>(StringComparer.OrdinalIgnoreCase);
         try
         {
             if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, out uint pathCount, out uint modeCount) != 0)
@@ -236,8 +248,9 @@ public static class MonitorService
                 if (DisplayConfigGetDeviceInfo(ref target) != 0)
                     continue;
 
-                if (!string.IsNullOrWhiteSpace(target.monitorFriendlyDeviceName))
-                    map[source.viewGdiDeviceName] = target.monitorFriendlyDeviceName;
+                // Écrans en miroir : le premier garde la source
+                string? name = string.IsNullOrWhiteSpace(target.monitorFriendlyDeviceName) ? null : target.monitorFriendlyDeviceName;
+                map.TryAdd(source.viewGdiDeviceName, (name, target.monitorDevicePath ?? ""));
             }
         }
         catch
@@ -245,6 +258,25 @@ public static class MonitorService
             // On retombe sur EnumDisplayDevices
         }
         return map;
+    }
+
+    /// <summary>Identifiant matériel d'un écran : modèle et numéro de série de son EDID (registre), sinon modèle et port.</summary>
+    private static string? GetMonitorId(string devicePath)
+    {
+        if (MonitorIdentity.ParseDevicePath(devicePath) is not { } parsed)
+            return null;
+        string? serial = null;
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(
+                $@"SYSTEM\CurrentControlSet\Enum\DISPLAY\{parsed.Model}\{parsed.Instance}\Device Parameters");
+            serial = MonitorIdentity.EdidSerial(key?.GetValue("EDID") as byte[]);
+        }
+        catch
+        {
+            // EDID illisible : l'écran est reconnu par son port
+        }
+        return MonitorIdentity.FromDevicePath(devicePath, serial);
     }
 
     /// <summary>Fallback : nom du pilote par device GDI (souvent "Generic PnP Monitor").</summary>
@@ -343,6 +375,26 @@ public static class MonitorService
     /// écran ne l'interrompent pas.
     /// </summary>
     private const double MinDecidingCoverage = 0.25;
+
+    /// <summary>
+    /// Écrans du bureau et leur position, en une chaîne courte et rapide à lire : elle change quand
+    /// un écran est branché, débranché ou déplacé.
+    /// </summary>
+    public static string DesktopSignature()
+    {
+        var parts = new List<string>();
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (hMonitor, _, _, _) =>
+        {
+            var info = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
+            if (GetMonitorInfoW(hMonitor, ref info))
+            {
+                var r = info.rcMonitor;
+                parts.Add($"{info.szDevice}:{r.Left},{r.Top},{r.Right},{r.Bottom}");
+            }
+            return true;
+        }, IntPtr.Zero);
+        return string.Join("|", parts);
+    }
 
     /// <summary>HMONITOR de l'écran dont le device GDI est <paramref name="deviceName"/> ("\\.\DISPLAY1").</summary>
     public static IntPtr GetMonitorHandle(string deviceName)
@@ -489,9 +541,10 @@ public static class MonitorService
     public static List<MonitorInfo> GetMonitors()
     {
         var monitors = new List<MonitorInfo>();
-        var edidNames = GetEdidNames();
+        var targets = GetTargets();
         var driverNames = GetDriverNames();
         var usedNames = new Dictionary<string, int>();
+        var usedIds = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
         using IDXGIFactory1 factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
 
@@ -513,7 +566,8 @@ public static class MonitorService
                             ?? (desc.DesktopCoordinates.Right - desc.DesktopCoordinates.Left,
                                 desc.DesktopCoordinates.Bottom - desc.DesktopCoordinates.Top);
 
-                        string friendly = edidNames.TryGetValue(deviceName, out var edid) ? edid
+                        targets.TryGetValue(deviceName, out var target);
+                        string friendly = target.Name is { } edid ? edid
                             : driverNames.TryGetValue(deviceName, out var driver) ? driver
                             : deviceName.Replace(@"\\.\", "");
 
@@ -531,12 +585,22 @@ public static class MonitorService
                         // L'écran principal est toujours à l'origine du bureau virtuel
                         bool isPrimary = desc.DesktopCoordinates.Left == 0 && desc.DesktopCoordinates.Top == 0;
 
+                        // Deux écrans au même numéro de série (numéro factice du fabricant) : le second devient « …#2 »
+                        string? id = target.Path is { Length: > 0 } path ? GetMonitorId(path) : null;
+                        if (id is not null)
+                        {
+                            int same = usedIds.GetValueOrDefault(id) + 1;
+                            usedIds[id] = same;
+                            if (same > 1)
+                                id = $"{id}#{same}";
+                        }
+
                         monitors.Add(new MonitorInfo(
                             deviceName,
                             friendly,
                             (int)a, (int)o,
                             resolution.Item1, resolution.Item2,
-                            isPrimary));
+                            isPrimary) { Id = id ?? deviceName });
                     }
                 }
             }

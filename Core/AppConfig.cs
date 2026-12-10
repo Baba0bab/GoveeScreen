@@ -12,6 +12,12 @@ public class AppConfig
     /// <summary>Écrans dont la couleur est combinée ; null = config d'avant le multi-écran (MonitorDeviceName).</summary>
     public List<string>? MonitorDeviceNames { get; set; }
     /// <summary>
+    /// Écrans choisis par identifiant matériel (MonitorInfo.Id), débranchés compris : ils reviennent
+    /// avec leur écran. null = config d'avant les identifiants (MonitorDeviceNames, toujours écrit
+    /// pour les versions précédentes, avec les seuls écrans branchés).
+    /// </summary>
+    public List<string>? MonitorIds { get; set; }
+    /// <summary>
     /// Couleur fixe à la place des écrans (exclusifs). MonitorDeviceNames garde alors les écrans
     /// choisis avant elle : on y revient en la décochant, et les versions sans couleur fixe les reprennent.
     /// </summary>
@@ -33,7 +39,10 @@ public class AppConfig
     public string FullscreenPriority { get; set; } = "active";
     /// <summary>Ordre des types pour la priorité "type" : "game", "video", "other".</summary>
     public List<string>? FullscreenTypeOrder { get; set; }
-    /// <summary>Ordre des écrans (DeviceName) pour la priorité "screen" ; écrans absents à la suite.</summary>
+    /// <summary>
+    /// Ordre des écrans pour la priorité "screen" (MonitorInfo.Id, ou nom Windows "\\.\DISPLAY2" dans
+    /// une config d'avant les identifiants) ; écrans absents à la suite.
+    /// </summary>
     public List<string>? FullscreenScreenOrder { get; set; }
     /// <summary>Type forcé par application : nom de l'exe en minuscules ("discord.exe") → "game", "video" ou "other".</summary>
     public Dictionary<string, string>? AppCategories { get; set; }
@@ -79,7 +88,7 @@ public class AppConfig
     public int LetterboxMaxSize { get; set; } = LetterboxSettings.Default.MaxBarPercent;
     /// <summary>Plus grande dimension de la miniature analysée : 80, 160, 320 ou 640.</summary>
     public int AnalysisSize { get; set; } = AnalysisSettings.DefaultThumbnailSize;
-    /// <summary>Poids des écrans (nom de périphérique → %, 10–100) ; absent = 100.</summary>
+    /// <summary>Poids des écrans (MonitorInfo.Id, ou nom Windows d'avant les identifiants → %, 10–100) ; absent = 100.</summary>
     public Dictionary<string, int>? MonitorWeights { get; set; }
     public int CaptureFps { get; set; } = 30;
     public bool CaptureFpsAuto { get; set; } = true;
@@ -103,6 +112,13 @@ public class AppConfig
     public string LampOnPause { get; set; } = "off";
     /// <summary>À la fermeture : "off" (éteindre), "keep" (laisser telle quelle) ou "restore" (état d'avant).</summary>
     public string LampOnExit { get; set; } = "off";
+    /// <summary>
+    /// Aucun écran choisi allumé et branché (voir ScreenSources) : "off" (éteindre), "others" (suivre
+    /// les autres écrans), "fixed" (couleur fixe) ou "keep" (garder la couleur).
+    /// </summary>
+    public string ScreensAway { get; set; } = "off";
+    /// <summary>Écrans éteints que Windows garde dans le bureau, détectés par DDC/CI (ScreenPowerMonitor).</summary>
+    public bool DetectScreensOff { get; set; } = true;
 
     /// <summary>
     /// L'extinction de la couleur fixe se réglait avec celle de l'écran figé : sans réglage propre,

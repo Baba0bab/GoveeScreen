@@ -21,7 +21,8 @@ public enum FullscreenPriority
 
 /// <summary>
 /// Réglages du plein écran. Enabled : la lampe ne suit que l'écran de l'application en plein
-/// écran ; AnyScreen : un plein écran sur un écran non choisi compte aussi.
+/// écran ; AnyScreen : un plein écran sur un écran non choisi compte aussi. ScreenOrder : identifiants
+/// des écrans (<see cref="MonitorInfo.Id"/>) pour la priorité « ordre des écrans ».
 /// </summary>
 public sealed record FullscreenPolicy(
     bool Enabled,
@@ -82,11 +83,12 @@ public sealed record FullscreenPolicy(
 }
 
 /// <summary>Application en plein écran sur un écran, candidate pour la lampe.</summary>
+/// <param name="Screen">Identifiant de l'écran (<see cref="MonitorInfo.Id"/>).</param>
 /// <param name="ScreenIndex">Rang de l'écran dans la liste des écrans (départage final).</param>
 /// <param name="LastActive">Dernier passage au premier plan (horloge croissante), 0 = jamais vu au premier plan.</param>
 /// <param name="ZOrder">Rang d'affichage de la fenêtre, 1 = la plus haute.</param>
 public readonly record struct FullscreenCandidate(
-    string DeviceName, IntPtr Window, int ScreenIndex, long LastActive, int ZOrder, AppCategory Category);
+    string Screen, IntPtr Window, int ScreenIndex, long LastActive, int ZOrder, AppCategory Category);
 
 /// <summary>Choix de l'application en plein écran que suit la lampe. Pur, donc testable.</summary>
 public static class FullscreenFocus
@@ -133,7 +135,7 @@ public static class FullscreenFocus
     private static int ScreenRank(FullscreenCandidate candidate, FullscreenPolicy policy)
     {
         for (int i = 0; i < policy.ScreenOrder.Count; i++)
-            if (string.Equals(policy.ScreenOrder[i], candidate.DeviceName, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(policy.ScreenOrder[i], candidate.Screen, StringComparison.OrdinalIgnoreCase))
                 return i;
         return policy.ScreenOrder.Count + candidate.ScreenIndex;
     }

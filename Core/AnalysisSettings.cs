@@ -60,7 +60,7 @@ public sealed record AnalysisSettings
     public int ThumbnailSize { get; init; } = DefaultThumbnailSize;
 
     /// <summary>
-    /// Poids des écrans dans la couleur de plusieurs écrans (nom de périphérique → %, de
+    /// Poids des écrans dans la couleur de plusieurs écrans (<see cref="MonitorInfo.Id"/> → %, de
     /// <see cref="MinWeight"/> à <see cref="MaxWeight"/>) ; un écran absent pèse <see cref="MaxWeight"/>.
     /// </summary>
     public IReadOnlyDictionary<string, int> MonitorWeights { get; init; } = new Dictionary<string, int>();
@@ -68,18 +68,33 @@ public sealed record AnalysisSettings
     public const int MinWeight = 10, MaxWeight = 100;
 
     /// <summary>Poids (en %) d'un écran : <see cref="MaxWeight"/> sans réglage.</summary>
-    public int WeightOf(string deviceName) =>
-        MonitorWeights.TryGetValue(deviceName, out int weight) ? Math.Clamp(weight, MinWeight, MaxWeight) : MaxWeight;
+    public int WeightOf(string monitorId) =>
+        MonitorWeights.TryGetValue(monitorId, out int weight) ? Math.Clamp(weight, MinWeight, MaxWeight) : MaxWeight;
+
+    /// <summary>Poids d'un écran, rangé sous son identifiant ou (config d'avant) sous son nom Windows.</summary>
+    public int WeightOf(MonitorInfo monitor) =>
+        MonitorWeights.ContainsKey(monitor.Id) ? WeightOf(monitor.Id) : WeightOf(monitor.DeviceName);
+
+    /// <summary>Copie avec le poids d'un écran changé, rangé sous son identifiant.</summary>
+    public AnalysisSettings WithWeight(MonitorInfo monitor, int weight)
+    {
+        var settings = WithWeight(monitor.Id, weight);
+        if (monitor.Id == monitor.DeviceName || !settings.MonitorWeights.ContainsKey(monitor.DeviceName))
+            return settings;
+        var weights = new Dictionary<string, int>(settings.MonitorWeights);
+        weights.Remove(monitor.DeviceName);   // ancienne entrée, remplacée
+        return settings with { MonitorWeights = weights };
+    }
 
     /// <summary>Copie avec le poids d'un écran changé (le poids maximal n'est pas gardé : c'est la valeur par défaut).</summary>
-    public AnalysisSettings WithWeight(string deviceName, int weight)
+    public AnalysisSettings WithWeight(string monitorId, int weight)
     {
         var weights = new Dictionary<string, int>(MonitorWeights);
         weight = Math.Clamp(weight, MinWeight, MaxWeight);
         if (weight == MaxWeight)
-            weights.Remove(deviceName);
+            weights.Remove(monitorId);
         else
-            weights[deviceName] = weight;
+            weights[monitorId] = weight;
         return this with { MonitorWeights = weights };
     }
 

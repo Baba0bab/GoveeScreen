@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- Displays plugged in or unplugged while GoveeScreen runs are picked up on their own: the home page, the *Display* page and the tray menu update without *Refresh*. A new display is listed but not captured until you choose it.
+- Displays turned off with their power button are detected too, including those that Windows keeps on the desktop once off: GoveeScreen asks them whether they are on over DDC/CI (*Detect displays turned off* in Settings, on by default; turn it off if a display misbehaves). A display turned off among several chosen ones no longer counts in the color.
+- A *When all the chosen displays are off* setting (Settings, *Lamp power*) picks what the lamp does when all the chosen displays are off or unplugged: turn off (default), follow the other displays, show the fixed color, or stay as it is.
+
+### Changed
+- A chosen display that is unplugged (or turned off, for displays that disappear from Windows when off) leaves the capture but stays chosen, and is captured again as soon as it is back. When none of the chosen displays is left, the lamp turns off until one of them comes back (or does what *When all the chosen displays are off* asks), and the home page shows *Display off*; choosing another display turns the lamp back on. Before, GoveeScreen kept retrying the capture and the lamp stayed on its last color. With no display at all, the lamp also turns off until one is connected.
+- Displays are recognized by their model and serial number (without a serial number, by the port they use), so the chosen displays, their weights and the full-screen display order stay with the right display when Windows renumbers it (another port, a dock, a new graphics driver). Existing settings carry over, and older versions still read the chosen displays.
+
 ## [2.5.0-beta.1] - 2026-12-09
 
 ### Added
