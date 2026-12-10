@@ -4,10 +4,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [2.5.0-beta.2] - 2026-12-10
+
 ### Added
 - Displays plugged in or unplugged while GoveeScreen runs are picked up on their own: the home page, the *Display* page and the tray menu update without *Refresh*. A new display is listed but not captured until you choose it.
 - Displays turned off with their power button are detected too, including those that Windows keeps on the desktop once off: GoveeScreen asks them whether they are on over DDC/CI (*Detect displays turned off* in Settings, on by default; turn it off if a display misbehaves). A display turned off among several chosen ones no longer counts in the color.
-- A *When all the chosen displays are off* setting (Settings, *Lamp power*) picks what the lamp does when all the chosen displays are off or unplugged: turn off (default), follow the other displays, show the fixed color, or stay as it is.
+- A *When all the chosen displays are off* setting (Settings, *Lamp power*) picks what the lamp does when all the chosen displays are off or unplugged: turn off (default), follow the other displays still on, show the fixed color, or stay as it is. If only some of the chosen displays are off, the lamp follows those still on.
 
 ### Changed
 - A chosen display that is unplugged (or turned off, for displays that disappear from Windows when off) leaves the capture but stays chosen, and is captured again as soon as it is back. When none of the chosen displays is left, the lamp turns off until one of them comes back (or does what *When all the chosen displays are off* asks), and the home page shows *Display off*; choosing another display turns the lamp back on. Before, GoveeScreen kept retrying the capture and the lamp stayed on its last color. With no display at all, the lamp also turns off until one is connected.
@@ -103,7 +105,8 @@ First public release of GoveeScreen 2, a complete rewrite in C# / .NET 10 + WPF 
 - Automatic updates from GitHub Releases: checked at startup and every 12 hours, downloaded in the background (delta packages), installed when the app closes or right away with *Redémarrer et mettre à jour* (settings, side menu or tray menu). Automatic checks, automatic installation and pre-releases can be turned on or off in *Paramètres → Mises à jour*.
 - Settings of the Python version (`~/govee_config.json`) imported on the first launch.
 
-[Unreleased]: https://github.com/Baba0bab/GoveeScreen/compare/v2.5.0-beta.1...HEAD
+[Unreleased]: https://github.com/Baba0bab/GoveeScreen/compare/v2.5.0-beta.2...HEAD
+[2.5.0-beta.2]: https://github.com/Baba0bab/GoveeScreen/compare/v2.5.0-beta.1...v2.5.0-beta.2
 [2.5.0-beta.1]: https://github.com/Baba0bab/GoveeScreen/compare/v2.4.0...v2.5.0-beta.1
 [2.4.0]: https://github.com/Baba0bab/GoveeScreen/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/Baba0bab/GoveeScreen/compare/v2.2.0...v2.3.0
